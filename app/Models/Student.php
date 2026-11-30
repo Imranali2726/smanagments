@@ -48,6 +48,40 @@ class Student extends Model
         return $query->where('status', 'active');
     }
 
+    /** Students of a section / batch: its own students plus students who joined it as an extra course (academy). */
+    public function scopeInSection($query, $sectionId)
+    {
+        return $query->where(fn ($q) => $q->where('students.section_id', $sectionId)
+            ->orWhereIn('students.id', Enrollment::query()->select('student_id')->where('section_id', $sectionId)->where('status', 'active')));
+    }
+
+    /** Students of a class / course, including extra enrollments (academy). */
+    public function scopeInClass($query, $classId)
+    {
+        return $query->where(fn ($q) => $q->where('students.school_class_id', $classId)
+            ->orWhereIn('students.id', Enrollment::query()->select('student_id')->where('school_class_id', $classId)->where('status', 'active')));
+    }
+
+    public function enrollments(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(Enrollment::class);
+    }
+
+    /** All section (batch) ids this student studies in. */
+    public function sectionIds(): array
+    {
+        return collect([$this->section_id])
+            ->merge(Enrollment::where('student_id', $this->id)->where('status', 'active')->pluck('section_id'))
+            ->filter()->unique()->values()->all();
+    }
+
+    public function classIds(): array
+    {
+        return collect([$this->school_class_id])
+            ->merge(Enrollment::where('student_id', $this->id)->where('status', 'active')->pluck('school_class_id'))
+            ->filter()->unique()->values()->all();
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

@@ -31,7 +31,7 @@ class ResultController extends Controller
             'subject_id' => 'required|exists:subjects,id',
         ]);
 
-        $students = Student::active()->where('section_id', $data['section_id'])
+        $students = Student::active()->inSection($data['section_id'])
             ->orderByRaw('CAST(roll_no AS UNSIGNED)')->orderBy('first_name')->get();
         $marks = Mark::where('exam_id', $data['exam_id'])->where('subject_id', $data['subject_id'])
             ->whereIn('student_id', $students->pluck('id'))->get()->keyBy('student_id');
@@ -88,7 +88,7 @@ class ResultController extends Controller
             throw ValidationException::withMessages($errors);
         }
 
-        $validIds = Student::where('section_id', $data['section_id'])->pluck('id')->flip();
+        $validIds = Student::inSection($data['section_id'])->pluck('id')->flip();
         $now = now();
         $rows = collect($data['records'])
             ->filter(fn ($r) => $validIds->has($r['student_id']))

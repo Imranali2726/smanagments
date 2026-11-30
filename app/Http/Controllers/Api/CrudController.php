@@ -70,6 +70,12 @@ abstract class CrudController extends Controller
         //
     }
 
+    /** Override to filter a field in a special way. */
+    protected function applyFilter(Builder $query, string $field, mixed $value): void
+    {
+        $query->where($field, $value);
+    }
+
     public function index(Request $request)
     {
         $query = $this->baseQuery($request)->with($this->with)->withCount($this->withCount);
@@ -85,7 +91,7 @@ abstract class CrudController extends Controller
 
         foreach ($this->filterable as $field) {
             if ($request->filled($field)) {
-                $query->where($field, $request->query($field));
+                $this->applyFilter($query, $field, $request->query($field));
             }
         }
 

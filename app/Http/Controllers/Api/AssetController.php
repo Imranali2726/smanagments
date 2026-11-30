@@ -26,7 +26,7 @@ class AssetController extends CrudController
     {
         return [
             'name' => 'required|string|max:255',
-            'asset_code' => ['nullable', 'string', 'max:50', Rule::unique('assets')->ignore($id)],
+            'asset_code' => ['nullable', 'string', 'max:50', Rule::unique('assets')->where('school_id', \App\Support\Tenant::id())->ignore($id)],
             'category' => 'nullable|string|max:50',
             'purchase_date' => 'nullable|date',
             'purchase_cost' => 'nullable|numeric|min:0',

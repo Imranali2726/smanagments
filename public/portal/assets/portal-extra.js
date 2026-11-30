@@ -158,6 +158,7 @@ const PORTAL_MODULES = {
     homework: ['/homework', '/downloads'],
     events: ['/calendar'],
     remarks: ['/remarks'],
+    online_tests: ['/online-tests', '/online-tests/new'],
 };
 {
     const baseResolve = Router.resolve;
@@ -183,3 +184,13 @@ const PORTAL_MODULES = {
     const baseLogout = Pages.logout;
     Pages.logout = async () => { await baseLogout(); location.reload(); };
 }
+
+/* ---------- Online tests (quizzes & assignments) ---------- */
+NAV.parent.splice(NAV.parent.findIndex((n) => n[0] === '/homework') + 1, 0, ['/online-tests', 'Quizzes & Assignments', 'clipboard']);
+NAV.teacher.splice(NAV.teacher.findIndex((n) => n[0] === '/homework') + 1, 0, ['/online-tests', 'Quizzes & Assignments', 'clipboard']);
+Router.add('parent', '/online-tests', 'Quizzes & Assignments', (v) => (ParentPortal.ready(v) ? OnlineTests.studentList(v, App.child) : null));
+Router.add('parent', '/online-tests/:id', 'Quiz / Assignment', (v, p) => (ParentPortal.ready(v) ? OnlineTests.studentOpen(v, App.child, +p.id) : null));
+Router.add('teacher', '/online-tests', 'Quizzes & Assignments', (v, _p, q) => OnlineTests.staffList(v, q));
+Router.add('teacher', '/online-tests/new', 'New quiz / assignment', (v, _p, q) => OnlineTests.staffForm(v, null, q));
+Router.add('teacher', '/online-tests/:id', 'Edit quiz / assignment', (v, p) => OnlineTests.staffForm(v, +p.id));
+Router.add('teacher', '/online-tests/:id/results', 'Results', (v, p) => OnlineTests.staffResults(v, +p.id));

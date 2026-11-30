@@ -21,7 +21,7 @@ class FeeTypeController extends CrudController
     protected function rules(Request $request, ?int $id = null): array
     {
         return [
-            'name' => ['required', 'string', 'max:255', Rule::unique('fee_types')->ignore($id)],
+            'name' => ['required', 'string', 'max:255', Rule::unique('fee_types')->where('school_id', \App\Support\Tenant::id())->ignore($id)],
             'frequency' => 'required|in:monthly,yearly,one_time',
             'description' => 'nullable|string|max:255',
         ];

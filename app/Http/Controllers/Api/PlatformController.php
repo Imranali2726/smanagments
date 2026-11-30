@@ -180,6 +180,7 @@ class PlatformController extends Controller
     {
         return [
             'name' => 'required|string|max:255',
+            'type' => 'nullable|in:school,academy',
             'subdomain' => ['required', 'string', 'min:2', 'max:40', 'regex:/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/', Rule::notIn(self::RESERVED), Rule::unique('schools', 'subdomain')->ignore($id)],
             'email' => 'nullable|email|max:255',
             'phone' => 'nullable|string|max:30',
@@ -200,7 +201,7 @@ class PlatformController extends Controller
 
     private function schoolFields(array $data): array
     {
-        $fields = collect($data)->only(['name', 'subdomain', 'email', 'phone', 'city', 'address', 'contact_person', 'plan', 'student_limit', 'expires_at', 'status', 'disabled_modules', 'notes', 'group_id', 'campus_name'])->all();
+        $fields = collect($data)->only(['name', 'type', 'subdomain', 'email', 'phone', 'city', 'address', 'contact_person', 'plan', 'student_limit', 'expires_at', 'status', 'disabled_modules', 'notes', 'group_id', 'campus_name'])->all();
         $fields['subdomain'] = strtolower($fields['subdomain']);
         $fields['plan'] = $fields['plan'] ?? 'standard';
         $fields['status'] = $fields['status'] ?? 'active';

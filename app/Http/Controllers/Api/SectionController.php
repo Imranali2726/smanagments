@@ -12,7 +12,7 @@ class SectionController extends CrudController
 
     protected array $with = ['schoolClass:id,name', 'classTeacher:id,name'];
 
-    protected array $withCount = ['students'];
+    protected array $withCount = ['students', 'enrollments'];
 
     protected array $searchable = ['name'];
 
@@ -28,9 +28,13 @@ class SectionController extends CrudController
 
         return [
             'school_class_id' => 'required|exists:school_classes,id',
-            'name' => ['required', 'string', 'max:20', Rule::unique('sections')->where('school_class_id', $classId)->ignore($id)],
+            'name' => ['required', 'string', 'max:60', Rule::unique('sections')->where('school_class_id', $classId)->ignore($id)],
             'capacity' => 'nullable|integer|min:1|max:500',
             'class_teacher_id' => 'nullable|exists:teachers,id',
+            // academy batch details
+            'timing' => 'nullable|string|max:120',
+            'start_date' => 'nullable|date',
+            'end_date' => 'nullable|date|after_or_equal:start_date',
         ];
     }
 }

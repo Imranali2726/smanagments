@@ -18,7 +18,7 @@ use Illuminate\Support\Facades\DB;
 class TrackActivity
 {
     /** Requests that are not worth a line in the log (or are logged elsewhere). */
-    private const SKIP = ['api/login', 'api/login/two-factor', 'api/logout', 'api/logout-all', 'api/messages/read*', 'api/notifications/read*', 'api/public/*', 'api/platform/*'];
+    private const SKIP = ['api/login', 'api/login/two-factor', 'api/logout', 'api/logout-all', 'api/portal/online-tests/*', 'api/messages/read*', 'api/notifications/read*', 'api/public/*', 'api/platform/*'];
 
     /** Nicer names for some API paths. */
     private const NAMES = [

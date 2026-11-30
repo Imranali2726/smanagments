@@ -22,7 +22,7 @@ class SubjectController extends CrudController
     {
         return [
             'name' => 'required|string|max:100',
-            'code' => ['required', 'string', 'max:30', Rule::unique('subjects')->ignore($id)],
+            'code' => ['required', 'string', 'max:30', Rule::unique('subjects')->where('school_id', \App\Support\Tenant::id())->ignore($id)],
             'type' => 'nullable|in:theory,practical,both',
         ];
     }

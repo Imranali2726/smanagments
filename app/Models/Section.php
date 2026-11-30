@@ -12,6 +12,8 @@ class Section extends Model
 
     protected $guarded = ['id'];
 
+    protected $casts = ['start_date' => 'date:Y-m-d', 'end_date' => 'date:Y-m-d'];
+
     public function schoolClass(): BelongsTo
     {
         return $this->belongsTo(SchoolClass::class);
@@ -25,6 +27,11 @@ class Section extends Model
     public function students(): HasMany
     {
         return $this->hasMany(Student::class);
+    }
+
+    public function enrollments(): HasMany
+    {
+        return $this->hasMany(Enrollment::class)->where('status', 'active');
     }
 
     public function timetables(): HasMany

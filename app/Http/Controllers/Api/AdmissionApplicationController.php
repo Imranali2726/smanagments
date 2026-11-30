@@ -122,7 +122,7 @@ class AdmissionApplicationController extends CrudController
             'school_class_id' => 'nullable|exists:school_classes,id',
             'section_id' => 'required|exists:sections,id',
             'roll_no' => 'nullable|string|max:20',
-            'admission_no' => 'nullable|string|max:30|unique:students,admission_no',
+            'admission_no' => ['nullable', 'string', 'max:30', Rule::unique('students')->where('school_id', \App\Support\Tenant::id())],
             'charge_admission_fee' => 'nullable|boolean',
             'create_parent_login' => 'nullable|boolean',
             'parent_email' => ['nullable', 'required_if:create_parent_login,1,true', 'email', Rule::unique('users', 'email')],

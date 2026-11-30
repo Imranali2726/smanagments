@@ -27,7 +27,7 @@ class AttendanceController extends Controller
         ]);
         $date = $data['date'] ?? today()->toDateString();
 
-        $students = Student::active()->where('section_id', $data['section_id'])
+        $students = Student::active()->inSection($data['section_id'])
             ->orderByRaw('CAST(roll_no AS UNSIGNED)')->orderBy('first_name')
             ->get(['id', 'first_name', 'last_name', 'roll_no', 'admission_no', 'photo']);
 
@@ -65,7 +65,7 @@ class AttendanceController extends Controller
             'notify_absent' => 'nullable|boolean',
         ]);
 
-        $validIds = Student::where('section_id', $data['section_id'])->pluck('id')->flip();
+        $validIds = Student::inSection($data['section_id'])->pluck('id')->flip();
         $now = now();
         $rows = collect($data['records'])
             ->filter(fn ($r) => $validIds->has($r['student_id']))
@@ -80,7 +80,7 @@ class AttendanceController extends Controller
                 'updated_at' => $now,
             ])->values();
 
-        Attendance::upsert(\App\Support\Tenant::stamp($rows->all()), ['student_id', 'date'], ['section_id', 'status', 'remarks', 'marked_by', 'updated_at']);
+        Attendance::upsert(\App\Support\Tenant::stamp($rows->all()), ['student_id', 'section_id', 'date'], ['section_id', 'status', 'remarks', 'marked_by', 'updated_at']);
 
         $notified = 0;
         if ($request->boolean('notify_absent', (bool) Setting::get('sms_on_absence'))) {
@@ -113,7 +113,7 @@ class AttendanceController extends Controller
         $start = Carbon::createFromFormat('Y-m-d', $data['month'].'-01')->startOfDay();
         $end = $start->copy()->endOfMonth();
 
-        $students = Student::active()->where('section_id', $data['section_id'])
+        $students = Student::active()->inSection($data['section_id'])
             ->orderByRaw('CAST(roll_no AS UNSIGNED)')->orderBy('first_name')->get();
 
         $records = Attendance::where('section_id', $data['section_id'])

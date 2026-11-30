@@ -18,7 +18,7 @@ class ResultService
      */
     public function sectionResult(Exam $exam, int $sectionId): Collection
     {
-        $students = Student::where('section_id', $sectionId)
+        $students = Student::inSection($sectionId)
             ->whereIn('status', ['active', 'graduated'])
             ->orderByRaw('CAST(roll_no AS UNSIGNED)')
             ->orderBy('first_name')

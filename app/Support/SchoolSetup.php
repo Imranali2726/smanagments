@@ -40,13 +40,27 @@ class SchoolSetup
             Grade::firstOrCreate(['name' => $name], ['min_percentage' => $min, 'max_percentage' => $max, 'grade_point' => $gp, 'remarks' => $remarks]);
         }
 
-        foreach ([['Tuition Fee', 'monthly'], ['Admission Fee', 'one_time'], ['Annual Charges', 'yearly'], ['Exam Fee', 'yearly'], ['Computer Lab Fee', 'monthly']] as [$name, $frequency]) {
-            FeeType::firstOrCreate(['name' => $name], ['frequency' => $frequency]);
-        }
+        $academy = (bool) Tenant::school()?->isAcademy();
 
-        foreach (['Play Group', 'Nursery', 'Prep', 'Class 1', 'Class 2', 'Class 3', 'Class 4', 'Class 5', 'Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10'] as $level => $name) {
-            $class = SchoolClass::firstOrCreate(['name' => $name], ['numeric_level' => $level]);
-            $class->sections()->firstOrCreate(['name' => 'A'], ['capacity' => 40]);
+        if ($academy) {
+            // Academy: course fees are set on each course; these are for extra charges.
+            foreach ([['Course Fee', 'monthly'], ['Registration Fee', 'one_time'], ['Test / Exam Fee', 'one_time'], ['Notes & Material', 'one_time']] as [$name, $frequency]) {
+                FeeType::firstOrCreate(['name' => $name], ['frequency' => $frequency]);
+            }
+            // Two example courses (rename or delete them)
+            foreach ([['Matric Tuition (9th & 10th)', 1, 'Evening Batch', 'Mon–Sat 4:00–6:00 PM', 3000], ['Spoken English', 2, 'Morning Batch', 'Mon–Fri 10:00–11:00 AM', 2500]] as [$name, $level, $batch, $timing, $fee]) {
+                $class = SchoolClass::firstOrCreate(['name' => $name], ['numeric_level' => $level, 'course_fee' => $fee, 'fee_frequency' => 'monthly', 'duration' => '3 months']);
+                $class->sections()->firstOrCreate(['name' => $batch], ['capacity' => 30, 'timing' => $timing]);
+            }
+        } else {
+            foreach ([['Tuition Fee', 'monthly'], ['Admission Fee', 'one_time'], ['Annual Charges', 'yearly'], ['Exam Fee', 'yearly'], ['Computer Lab Fee', 'monthly']] as [$name, $frequency]) {
+                FeeType::firstOrCreate(['name' => $name], ['frequency' => $frequency]);
+            }
+
+            foreach (['Play Group', 'Nursery', 'Prep', 'Class 1', 'Class 2', 'Class 3', 'Class 4', 'Class 5', 'Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10'] as $level => $name) {
+                $class = SchoolClass::firstOrCreate(['name' => $name], ['numeric_level' => $level]);
+                $class->sections()->firstOrCreate(['name' => 'A'], ['capacity' => 40]);
+            }
         }
 
         foreach ([['Casual Leave', 10, 'staff'], ['Sick Leave', 8, 'both'], ['Annual Leave', 14, 'staff'], ['Other', 0, 'both']] as [$name, $days, $for]) {
@@ -54,7 +68,7 @@ class SchoolSetup
         }
 
         PaymentMethod::firstOrCreate(['name' => 'Bank Transfer'], [
-            'account_title' => 'School Account (edit me)',
+            'account_title' => ($academy ? 'Academy' : 'School').' Account (edit me)',
             'account_number' => 'PK00XXXX0000000000000000',
             'instructions' => 'Transfer the fee, then submit the transaction ID and a screenshot from the parent portal.',
         ]);
@@ -62,7 +76,7 @@ class SchoolSetup
         PaymentMethod::firstOrCreate(['name' => 'EasyPaisa'], ['account_title' => 'School (edit me)', 'account_number' => '03XXXXXXXXX']);
 
         foreach ([['English', 'ENG'], ['Urdu', 'URD'], ['Mathematics', 'MATH'], ['General Science', 'SCI'], ['Islamiat', 'ISL'], ['Social Studies', 'SST'],
-            ['Computer Science', 'CS'], ['Physics', 'PHY'], ['Chemistry', 'CHEM'], ['Biology', 'BIO'], ['Pakistan Studies', 'PST']] as [$name, $code]) {
+            ['Computer Science', 'CS'], ['Physics', 'PHY'], ['Chemistry', 'CHEM'], ['Biology', 'BIO'], ['Pakistan Studies', 'PST'], ...($academy ? [['Quran', 'QRN'], ['Spoken English', 'SPK']] : [])] as [$name, $code]) {
             Subject::firstOrCreate(['code' => $code], ['name' => $name]);
         }
     }

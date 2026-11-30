@@ -29,8 +29,8 @@ class FeeController extends Controller
             ->when($request->query('status'), fn ($q, $v) => $v === 'outstanding' ? $q->outstanding() : $q->where('status', $v))
             ->when($request->query('month'), fn ($q, $v) => $q->where('month', $v))
             ->when($request->query('student_id'), fn ($q, $v) => $q->where('student_id', $v))
-            ->when($request->query('school_class_id'), fn ($q, $v) => $q->whereHas('student', fn ($s) => $s->where('school_class_id', $v)))
-            ->when($request->query('section_id'), fn ($q, $v) => $q->whereHas('student', fn ($s) => $s->where('section_id', $v)))
+            ->when($request->query('school_class_id'), fn ($q, $v) => $q->whereHas('student', fn ($s) => $s->inClass($v)))
+            ->when($request->query('section_id'), fn ($q, $v) => $q->whereHas('student', fn ($s) => $s->inSection($v)))
             ->when($request->query('search'), function ($q, $v) {
                 $q->where(fn ($w) => $w->where('invoice_no', 'like', "%{$v}%")
                     ->orWhereHas('student', fn ($s) => $s->where('first_name', 'like', "%{$v}%")

@@ -33,7 +33,7 @@ class TeacherController extends CrudController
         $userId = $id ? Teacher::find($id)?->user_id : null;
 
         return array_merge([
-            'employee_no' => ['nullable', 'string', 'max:30', Rule::unique('teachers')->ignore($id)],
+            'employee_no' => ['nullable', 'string', 'max:30', Rule::unique('teachers')->where('school_id', \App\Support\Tenant::id())->ignore($id)],
             'staff_type' => 'nullable|in:teaching,non_teaching',
             'department' => 'nullable|string|max:100',
             'name' => 'required|string|max:255',

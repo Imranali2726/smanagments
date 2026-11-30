@@ -104,7 +104,7 @@ class PortalController extends Controller
         $this->authorizeStudent($request, $student);
 
         return response()->json(['data' => $this->groupedTimetable(
-            Timetable::with('subject:id,name', 'teacher:id,name')->where('section_id', $student->section_id)
+            Timetable::with('subject:id,name', 'teacher:id,name')->whereIn('section_id', $student->sectionIds())
         )]);
     }
 
@@ -114,7 +114,7 @@ class PortalController extends Controller
         $this->authorizeStudent($request, $student);
 
         $page = Homework::with('subject:id,name', 'teacher:id,name')
-            ->where('section_id', $student->section_id)
+            ->whereIn('section_id', $student->sectionIds())
             ->orderByDesc('assigned_date')
             ->paginate(20);
 
@@ -136,8 +136,8 @@ class PortalController extends Controller
 
         return response()->json(StudyMaterial::with('subject:id,name', 'uploader:id,name')
             ->where('is_public', true)
-            ->where(fn ($q) => $q->whereNull('school_class_id')->orWhere('school_class_id', $student->school_class_id))
-            ->where(fn ($q) => $q->whereNull('section_id')->orWhere('section_id', $student->section_id))
+            ->where(fn ($q) => $q->whereNull('school_class_id')->orWhereIn('school_class_id', $student->classIds()))
+            ->where(fn ($q) => $q->whereNull('section_id')->orWhereIn('section_id', $student->sectionIds()))
             ->when($request->query('type'), fn ($q, $v) => $q->where('type', $v))
             ->latest()
             ->paginate(20));
@@ -149,7 +149,7 @@ class PortalController extends Controller
         $this->authorizeStudent($request, $student);
 
         return response()->json(['data' => ExamSchedule::with('exam:id,name', 'subject:id,name')
-            ->where('school_class_id', $student->school_class_id)
+            ->whereIn('school_class_id', $student->classIds())
             ->when($request->query('exam_id'), fn ($q, $v) => $q->where('exam_id', $v), fn ($q) => $q->whereDate('exam_date', '>=', today()->subDays(30)))
             ->orderBy('exam_date')->orderBy('start_time')
             ->get()]);

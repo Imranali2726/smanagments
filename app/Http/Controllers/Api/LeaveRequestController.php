@@ -187,7 +187,7 @@ class LeaveRequestController extends Controller
             return;
         }
         $student
-            ? Attendance::upsert(\App\Support\Tenant::stamp($rows), ['student_id', 'date'], ['status', 'remarks', 'updated_at'])
+            ? Attendance::upsert(\App\Support\Tenant::stamp($rows), ['student_id', 'section_id', 'date'], ['status', 'remarks', 'updated_at'])
             : StaffAttendance::upsert(\App\Support\Tenant::stamp($rows), ['teacher_id', 'date'], ['status', 'remarks', 'updated_at']);
     }
 }

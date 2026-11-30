@@ -33,8 +33,8 @@ class SmsController extends Controller
 
         $numbers = match ($data['audience']) {
             'all_parents' => $guardianPhones(Student::active()),
-            'class' => $guardianPhones(Student::active()->where('school_class_id', $data['school_class_id'])),
-            'section' => $guardianPhones(Student::active()->where('section_id', $data['section_id'])),
+            'class' => $guardianPhones(Student::active()->inClass($data['school_class_id'])),
+            'section' => $guardianPhones(Student::active()->inSection($data['section_id'])),
             'teachers' => Teacher::where('status', 'active')->pluck('phone')->all(),
             'custom' => $data['numbers'],
         };

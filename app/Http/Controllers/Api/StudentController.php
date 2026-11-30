@@ -31,6 +31,16 @@ class StudentController extends CrudController
 
     protected array $filterable = ['school_class_id', 'section_id', 'guardian_id', 'academic_session_id', 'transport_route_id', 'status', 'gender'];
 
+    /** A class / section filter also finds students who joined it as an extra course (academy). */
+    protected function applyFilter(\Illuminate\Database\Eloquent\Builder $query, string $field, mixed $value): void
+    {
+        match ($field) {
+            'section_id' => $query->inSection($value),
+            'school_class_id' => $query->inClass($value),
+            default => $query->where($field, $value),
+        };
+    }
+
     protected ?string $dateColumn = 'admission_date';
 
     protected string $orderBy = 'first_name';
@@ -46,7 +56,7 @@ class StudentController extends CrudController
         $userId = $id ? Student::find($id)?->user_id : null;
 
         return array_merge([
-            'admission_no' => ['nullable', 'string', 'max:30', Rule::unique('students')->ignore($id)],
+            'admission_no' => ['nullable', 'string', 'max:30', Rule::unique('students')->where('school_id', \App\Support\Tenant::id())->ignore($id)],
             'roll_no' => 'nullable|string|max:20',
             'first_name' => 'required|string|max:255',
             'last_name' => 'nullable|string|max:255',
@@ -114,7 +124,7 @@ class StudentController extends CrudController
     /** Full profile: details + attendance summary + fee summary. */
     public function show(int $id): JsonResponse
     {
-        $student = Student::with($this->with)->findOrFail($id);
+        $student = Student::with([...$this->with, 'enrollments.schoolClass:id,name,course_fee,fee_frequency', 'enrollments.section:id,name,timing'])->findOrFail($id);
 
         $attendance = Attendance::where('student_id', $id)
             ->selectRaw('status, COUNT(*) as total')->groupBy('status')->pluck('total', 'status');
@@ -266,7 +276,7 @@ class StudentController extends CrudController
                 'section' => 'required|string',
                 'date_of_birth' => 'nullable|date',
                 'admission_date' => 'nullable|date',
-                'admission_no' => 'nullable|string|max:30|unique:students,admission_no',
+                'admission_no' => ['nullable', 'string', 'max:30', Rule::unique('students')->where('school_id', \App\Support\Tenant::id())],
                 'guardian_phone' => 'nullable|string|max:30',
             ]);
             $class = $classes->get(strtolower($row['class'] ?? ''));

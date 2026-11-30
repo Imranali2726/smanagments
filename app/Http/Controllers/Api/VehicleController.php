@@ -21,7 +21,7 @@ class VehicleController extends CrudController
     protected function rules(Request $request, ?int $id = null): array
     {
         return [
-            'vehicle_no' => ['required', 'string', 'max:30', Rule::unique('vehicles')->ignore($id)],
+            'vehicle_no' => ['required', 'string', 'max:30', Rule::unique('vehicles')->where('school_id', \App\Support\Tenant::id())->ignore($id)],
             'model' => 'nullable|string|max:255',
             'capacity' => 'nullable|integer|min:1|max:200',
             'driver_name' => 'nullable|string|max:255',

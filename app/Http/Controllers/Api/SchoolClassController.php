@@ -23,9 +23,13 @@ class SchoolClassController extends CrudController
     protected function rules(Request $request, ?int $id = null): array
     {
         return [
-            'name' => ['required', 'string', 'max:50', Rule::unique('school_classes')->ignore($id)],
+            'name' => ['required', 'string', 'max:50', Rule::unique('school_classes')->where('school_id', \App\Support\Tenant::id())->ignore($id)],
             'numeric_level' => 'nullable|integer|min:0|max:100',
             'description' => 'nullable|string|max:255',
+            // academy course details
+            'course_fee' => 'nullable|numeric|min:0|max:10000000',
+            'fee_frequency' => 'nullable|in:monthly,one_time',
+            'duration' => 'nullable|string|max:60',
         ];
     }
 }

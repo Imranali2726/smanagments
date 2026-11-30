@@ -25,7 +25,7 @@ class BookController extends CrudController
         return [
             'title' => 'required|string|max:255',
             'author' => 'nullable|string|max:255',
-            'isbn' => ['nullable', 'string', 'max:30', Rule::unique('books')->ignore($id)],
+            'isbn' => ['nullable', 'string', 'max:30', Rule::unique('books')->where('school_id', \App\Support\Tenant::id())->ignore($id)],
             'category' => 'nullable|string|max:50',
             'publisher' => 'nullable|string|max:255',
             'edition' => 'nullable|string|max:30',

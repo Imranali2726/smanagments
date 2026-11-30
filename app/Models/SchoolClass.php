@@ -12,6 +12,8 @@ class SchoolClass extends Model
 
     protected $guarded = ['id'];
 
+    protected $casts = ['course_fee' => 'float'];
+
     public function sections(): HasMany
     {
         return $this->hasMany(Section::class)->orderBy('name');

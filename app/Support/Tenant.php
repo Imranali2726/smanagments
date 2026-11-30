@@ -21,6 +21,7 @@ class Tenant
         'payment_methods', 'payment_submissions', 'admission_enquiries', 'visitors', 'phone_calls', 'postal_records',
         'complaints', 'leave_types', 'leave_requests', 'messages', 'suppliers', 'inventory_items', 'stock_movements',
         'assets', 'hostels', 'hostel_rooms', 'hostel_allocations', 'events', 'student_remarks',
+        'enrollments', 'online_tests', 'online_test_questions', 'online_test_attempts',
     ];
 
     /** Modules a school can have switched off => API path prefixes (after /api/). */
@@ -39,6 +40,7 @@ class Tenant
         'events' => ['events'],
         'remarks' => ['student-remarks'],
         'website' => ['website'],
+        'online_tests' => ['online-tests', 'portal/online-tests'],
     ];
 
     protected static ?School $school = null;

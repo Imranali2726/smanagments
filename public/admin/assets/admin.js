@@ -704,18 +704,23 @@ const Pages = {
         <div class="page-head flex between mb"><p>${classes.length} classes · ${classes.reduce((n, c) => n + (c.sections?.length || 0), 0)} sections</p>
             <span class="flex"><button class="btn secondary" id="addSec">${icon('plus')} Add section</button><button class="btn" id="addCls">${icon('plus')} Add class</button></span></div>
         <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Class</th><th>Students</th><th>Sections (class teacher · capacity)</th><th></th></tr></thead><tbody>
-        ${classes.map((c) => `<tr><td><b>${esc(c.name)}</b><br><small>Level ${esc(c.numeric_level ?? '—')}</small></td><td>${c.students_count ?? 0}</td>
-            <td>${(c.sections || []).map((s) => `<button class="chip" data-sec="${s.id}" title="Edit section">${esc(s.name)} · ${esc(s.class_teacher?.name || 'No teacher')} · ${s.capacity ?? '—'}</button>`).join(' ') || '<small>No sections</small>'}</td>
+        ${classes.map((c) => `<tr><td><b>${esc(c.name)}</b><br><small>${Institute.isAcademy()
+                ? `${c.course_fee !== null && c.course_fee !== undefined ? fmt.money(c.course_fee) + (c.fee_frequency === 'one_time' ? ' (full course)' : ' / month') : 'Fee from fee structure'}${c.duration ? ' · ' + esc(c.duration) : ''}`
+                : `Level ${esc(c.numeric_level ?? '—')}`}</small></td><td>${c.students_count ?? 0}</td>
+            <td>${(c.sections || []).map((s) => `<button class="chip" data-sec="${s.id}" title="Edit section">${esc(s.name)} · ${esc(s.class_teacher?.name || 'No teacher')}${s.timing ? ' · ' + esc(s.timing) : ` · ${s.capacity ?? '—'}`}</button>`).join(' ') || '<small>No sections</small>'}</td>
             <td class="right nowrap"><button class="btn ghost sm" data-edit="${c.id}">${icon('edit')}</button><button class="btn ghost sm" data-del="${c.id}">${icon('trash')}</button></td></tr>`).join('')}
         </tbody></table></div></div>`;
 
         const clsForm = (c = null) => formModal({
             title: c ? `Edit ${c.name}` : 'Add class',
-            fields: `${field('Class name *', inp('name', c?.name, 'text', 'required placeholder="e.g. Class 6"'))}
+            fields: `${field('Class name *', inp('name', c?.name, 'text', Institute.isAcademy() ? 'required placeholder="e.g. FSc Physics, Spoken English"' : 'required placeholder="e.g. Class 6"'))}
+                ${Institute.isAcademy() ? `<div class="form-row">${field('Course fee (Rs)', inp('course_fee', c?.course_fee ?? '', 'number', 'min="0" step="50" placeholder="e.g. 3000"'))}
+                    ${field('Fee is', `<select name="fee_frequency">${[['monthly', 'Per month'], ['one_time', 'For the full course (once)']].map(([k, l]) => `<option value="${k}" ${(c?.fee_frequency || 'monthly') === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}</div>
+                    ${field('Duration', inp('duration', c?.duration, 'text', 'placeholder="e.g. 3 months"'))}<small class="muted">Leave the fee empty to use the Fee Structure page instead.</small>` : ''}
                 ${field('Level (for ordering)', inp('numeric_level', c?.numeric_level ?? '', 'number', 'min="0"'))}
-                ${c ? '' : field('First section name', inp('first_section', 'A'))}`,
+                ${c ? '' : field(Institute.isAcademy() ? 'First batch name' : 'First section name', inp('first_section', Institute.isAcademy() ? 'Batch 1' : 'A'))}`,
             onSubmit: async (v, _f, close) => {
-                const body = clean({ name: v.name, numeric_level: v.numeric_level });
+                const body = clean({ name: v.name, numeric_level: v.numeric_level, ...(Institute.isAcademy() ? { course_fee: v.course_fee, fee_frequency: v.fee_frequency, duration: v.duration } : {}) });
                 if (c) await API.put('/classes/' + c.id, body);
                 else {
                     const res = await API.post('/classes', body);
@@ -728,8 +733,10 @@ const Pages = {
         const secForm = (s = null) => formModal({
             title: s ? 'Edit section' : 'Add section',
             fields: `${field('Class *', sel('school_class_id', options(classes, { selected: s?.school_class_id, placeholder: 'Select class' })))}
-                <div class="form-row">${field('Section name *', inp('name', s?.name, 'text', 'required placeholder="e.g. B"'))}${field('Capacity', inp('capacity', s?.capacity ?? 40, 'number', 'min="1"'))}</div>
+                <div class="form-row">${field('Section name *', inp('name', s?.name, 'text', Institute.isAcademy() ? 'required placeholder="e.g. Evening Batch"' : 'required placeholder="e.g. B"'))}${field('Capacity', inp('capacity', s?.capacity ?? 40, 'number', 'min="1"'))}</div>
                 ${field('Class teacher', sel('class_teacher_id', options(teachers.filter((t) => t.status === 'active'), { selected: s?.class_teacher_id, placeholder: 'None' })))}
+                ${Institute.isAcademy() ? `${field('Timing', inp('timing', s?.timing, 'text', 'placeholder="e.g. Mon–Fri 5:00–7:00 PM"'))}
+                    <div class="form-row">${field('Starts on', inp('start_date', s?.start_date, 'date'))}${field('Ends on', inp('end_date', s?.end_date, 'date'))}</div>` : ''}
                 ${s ? `<button type="button" class="btn danger sm" id="delSec">${icon('trash')} Delete this section</button>` : ''}`,
             onSubmit: async (v, _f, close) => {
                 const body = clean(v);
@@ -1924,6 +1931,7 @@ Object.assign(Pages, {
             foot: `<a class="btn secondary" href="#/fees?search=${encodeURIComponent(s.admission_no || '')}" data-close>${icon('wallet')} Fee invoices</a><button class="btn" id="editStu">${icon('edit')} Edit</button>`,
         });
         $('#editStu', m.el).onclick = () => { m.close(); Pages.studentForm(s); };
+        if (Institute.isAcademy()) Enroll.card(m.el, s);
     },
 
     async importStudents() {
@@ -2323,6 +2331,7 @@ const MODULE_INFO = {
     sms: ['SMS / WhatsApp', ['/sms']],
     events: ['School calendar', ['/events', '/events-list']],
     remarks: ['Behaviour & remarks', ['/remarks']],
+    online_tests: ['Online tests (quizzes & assignments)', ['/online-tests', '/online-tests/new']],
 };
 const PLANS = [{ id: 'basic', name: 'Basic' }, { id: 'standard', name: 'Standard' }, { id: 'premium', name: 'Premium' }, { id: 'custom', name: 'Custom' }];
 const appDomain = () => location.hostname.split('.').slice(-1)[0] === 'localhost' ? 'localhost' : location.hostname.replace(/^www\./, '');
@@ -2415,7 +2424,7 @@ const Platform = {
         const list = $('#list', view);
         if (!data.length) { list.innerHTML = emptyHtml('No schools found', 'Click "Add school" to register the first one.', 'cap'); return; }
         list.innerHTML = `<div class="table-wrap"><table class="table"><thead><tr><th>School</th><th>Address</th><th>Plan</th><th>Students</th><th>Expires</th><th>Status</th><th></th></tr></thead><tbody>
-        ${data.map((s, i) => `<tr><td><b>${esc(s.name)}</b>${s.group ? ` ${badge('info', s.group.name + (s.campus_name ? ' · ' + s.campus_name : ''))}` : ''}<br><small>${esc(s.city || '')}${s.admin ? ' · ' + esc(s.admin.email) : ''}</small></td>
+        ${data.map((s, i) => `<tr><td><b>${esc(s.name)}</b>${s.type === 'academy' ? ' ' + badge('info', 'Academy') : ''}${s.group ? ` ${badge('info', s.group.name + (s.campus_name ? ' · ' + s.campus_name : ''))}` : ''}<br><small>${esc(s.city || '')}${s.admin ? ' · ' + esc(s.admin.email) : ''}</small></td>
             <td><a href="${esc(schoolUrl(s.subdomain))}" target="_blank">${esc(s.subdomain)}.${appDomain()}</a></td>
             <td>${fmt.cap(s.plan)}</td><td>${s.students_count}${s.student_limit ? ` / ${s.student_limit}` : ''}<br><small>${s.teachers_count} staff</small></td>
             <td class="nowrap">${s.expires_at ? fmt.date(s.expires_at) : '<small>No expiry</small>'}</td><td>${Platform.statusBadge(s)}</td>
@@ -2443,6 +2452,8 @@ const Platform = {
         const nextYear = new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10);
         view.innerHTML = `<form class="form" id="sf" novalidate><div class="grid-2" style="align-items:start">
             <div class="card"><div class="card-head"><h2>School</h2>${id ? `<a class="btn secondary sm" target="_blank" href="${esc(schoolUrl(s.subdomain))}">Open school ↗</a>` : ''}</div><div class="card-body form">
+                ${field('Institute type *', `<select name="type" id="instType">${[['school', 'School (classes & sections)'], ['academy', 'Academy (courses & batches)']].map(([k, l]) => `<option value="${k}" ${(s.type || 'school') === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}
+                <small class="muted" id="typeHint" style="margin-top:-.4rem"></small>
                 ${field('School name *', inp('name', s.name, 'text', 'required'))}
                 ${field('Sub-domain (school address) *', `<div class="flex"><input name="subdomain" value="${esc(s.subdomain || '')}" required placeholder="e.g. bfs" style="max-width:200px"><span class="muted">.${esc(appDomain())}</span></div>`)}
                 <small id="urlPrev"></small>
@@ -2475,6 +2486,17 @@ const Platform = {
         prev();
         $('#allOn', view).onclick = () => $$('[data-mod]', f).forEach((c) => (c.checked = true));
         if (id) Platform.bindAdminLogin(view, s);
+        const typeHint = () => {
+            const ac = f.type.value === 'academy';
+            $('#typeHint', view).textContent = ac
+                ? 'Academy: courses & batches instead of classes & sections, a student can join several courses, each course has its own fee. Transport & hostel are switched off (you can switch them on).'
+                : 'School: classes & sections, one class per student, monthly fee structure.';
+        };
+        typeHint();
+        f.type.onchange = () => {
+            typeHint();
+            if (!id) ['transport', 'hostel'].forEach((m) => { const c = $(`[data-mod="${m}"]`, f); if (c) c.checked = f.type.value !== 'academy'; });
+        };
         f.onsubmit = (e) => {
             e.preventDefault();
             busy($('button[type=submit]', f), async () => {
@@ -3238,3 +3260,63 @@ Object.assign(Platform, {
     setInterval(check, 60000);
     document.addEventListener('visibilitychange', check);
 }
+
+
+/* ===========================================================
+   Online tests (quizzes & assignments) + academy courses of a student
+   =========================================================== */
+{
+    const i = NAV.findIndex((n) => n[0] === '/homework');
+    NAV.splice(i >= 0 ? i + 1 : NAV.length, 0, ['/online-tests', 'Online Tests', 'clipboard']);
+    Router.add('/online-tests', 'Online tests', (v, _p, q) => OnlineTests.staffList(v, q));
+    Router.add('/online-tests/new', 'New online test', (v, _p, q) => OnlineTests.staffForm(v, null, q));
+    Router.add('/online-tests/:id', 'Edit online test', (v, p) => OnlineTests.staffForm(v, +p.id));
+    Router.add('/online-tests/:id/results', 'Test results', (v, p) => OnlineTests.staffResults(v, +p.id));
+    const baseLoad = App.loadSchool.bind(App);
+    App.loadSchool = async function () { await baseLoad(); Institute.relabel(document.body); };
+}
+const Enroll = {
+    async card(root, s) {
+        const host = document.createElement('div');
+        host.className = 'card mt'; host.id = 'enrollCard';
+        $('.grid-2', root)?.after(host);
+        const draw = async () => {
+            const { data } = await API.get('/enrollments', { student_id: s.id });
+            host.innerHTML = `<div class="card-head"><h2>Courses</h2><button class="btn secondary sm" id="enAdd">${icon('plus')} Add course</button></div>
+            <div class="table-wrap"><table class="table compact"><thead><tr><th>Course</th><th>Batch</th><th>Fee</th><th>Since</th><th>Status</th><th></th></tr></thead><tbody>
+            <tr><td><b>${esc(s.school_class?.name || '')}</b> <small class="muted">(main)</small></td><td>${esc(s.section?.name || '')}</td><td><small>Course fee</small></td><td>${fmt.date(s.admission_date)}</td><td>${badge('active', 'Active')}</td><td></td></tr>
+            ${data.map((e) => `<tr><td><b>${esc(e.school_class?.name || '')}</b></td><td>${esc(e.section?.name || '')}${e.section?.timing ? `<br><small>${esc(e.section.timing)}</small>` : ''}</td>
+                <td>${e.fee !== null ? fmt.money(e.fee) : `<small>${e.school_class?.course_fee !== null && e.school_class?.course_fee !== undefined ? fmt.money(e.school_class.course_fee) : 'Course fee'}</small>`}</td>
+                <td>${fmt.date(e.start_date)}${e.end_date ? ' – ' + fmt.date(e.end_date) : ''}</td><td>${badge(e.status === 'active' ? 'active' : e.status === 'completed' ? 'present' : 'rejected', fmt.cap(e.status))}</td>
+                <td class="right nowrap"><button class="btn ghost sm" data-en="${e.id}">${icon('edit')}</button><button class="btn ghost sm" data-enrm="${e.id}">${icon('trash')}</button></td></tr>`).join('')}
+            </tbody></table></div><div class="card-body"><small class="muted">Each active course is billed on the monthly fee voucher, and the student appears in that batch's attendance, homework and online tests.</small></div>`;
+            $('#enAdd', host).onclick = () => Enroll.form(s, null, draw);
+            $$('[data-en]', host).forEach((b) => (b.onclick = () => Enroll.form(s, data.find((x) => x.id === +b.dataset.en), draw)));
+            $$('[data-enrm]', host).forEach((b) => (b.onclick = async () => {
+                const e = data.find((x) => x.id === +b.dataset.enrm);
+                if (!(await confirmBox(`Remove ${e.school_class?.name} from ${s.full_name}? To keep the record, mark it "Completed" or "Dropped" instead.`, { okText: 'Remove', danger: true }))) return;
+                try { toast((await API.del('/enrollments/' + e.id)).message); draw(); } catch (err) { toast(err.message, 'error'); }
+            }));
+        };
+        draw();
+    },
+    async form(s, e, done) {
+        Lookups.reset?.('classes');
+        const classes = await Lookups.classes();
+        const secOpts = (cid, sel) => (classes.find((c) => String(c.id) === String(cid))?.sections || []).map((x) => `<option value="${x.id}" ${String(x.id) === String(sel) ? 'selected' : ''}>${esc(x.name)}${x.timing ? ' · ' + esc(x.timing) : ''}</option>`).join('');
+        const m = formModal({
+            title: e ? `Edit course · ${e.school_class?.name}` : `Add a course for ${s.full_name}`,
+            fields: e ? `<div class="form-row">${field('Status', sel('status', options([{ id: 'active', name: 'Active' }, { id: 'completed', name: 'Completed' }, { id: 'dropped', name: 'Dropped' }], { selected: e.status })))}${field('Own fee (Rs)', inp('fee', e.fee ?? '', 'number', 'min="0" placeholder="Course fee"'))}</div>
+                    <div class="form-row">${field('Started', inp('start_date', e.start_date, 'date'))}${field('Ends', inp('end_date', e.end_date, 'date'))}</div>`
+                : `${field('Course *', sel('school_class_id', options(classes.filter((c) => c.id !== s.school_class_id || (c.sections || []).length > 1), { placeholder: 'Select course' })))}
+                    ${field('Batch *', `<select name="section_id" required><option value="">Select course first</option></select>`)}
+                    <div class="form-row">${field('Own fee (Rs)', inp('fee', '', 'number', 'min="0" placeholder="Leave empty for the course fee"'))}${field('Starts on', inp('start_date', fmt.today(), 'date'))}</div>`,
+            onSubmit: async (v, _f, close) => {
+                const r = e ? await API.put('/enrollments/' + e.id, clean(v)) : await API.post('/enrollments', clean({ ...v, student_id: s.id }));
+                toast(r.message); close(); done();
+            },
+        });
+        const f = $('form', m.el);
+        if (!e && f) f.school_class_id.onchange = () => { f.section_id.innerHTML = '<option value="">Select batch</option>' + secOpts(f.school_class_id.value); };
+    },
+};

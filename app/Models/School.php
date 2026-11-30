@@ -24,6 +24,16 @@ class School extends Model
         return $this->expires_at !== null && $this->expires_at->endOfDay()->isPast();
     }
 
+    public const TYPES = ['school', 'academy'];
+
+    /** Modules an academy usually does not need (switched off when the academy is created). */
+    public const ACADEMY_OFF = ['transport', 'hostel'];
+
+    public function isAcademy(): bool
+    {
+        return $this->type === 'academy';
+    }
+
     public function moduleEnabled(string $module): bool
     {
         return ! in_array($module, $this->disabled_modules ?? [], true);
@@ -52,7 +62,7 @@ class School extends Model
     /** Public summary returned to the apps. */
     public function summary(): array
     {
-        return $this->only('id', 'group_id', 'name', 'campus_name', 'subdomain', 'status', 'plan', 'student_limit', 'disabled_modules') + [
+        return $this->only('id', 'group_id', 'name', 'type', 'campus_name', 'subdomain', 'status', 'plan', 'student_limit', 'disabled_modules') + [
             'expires_at' => $this->expires_at?->toDateString(),
         ];
     }

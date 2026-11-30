@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\BookController;
 use App\Http\Controllers\Api\ClassSubjectController;
 use App\Http\Controllers\Api\ComplaintController;
 use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\EnrollmentController;
 use App\Http\Controllers\Api\EventController;
 use App\Http\Controllers\Api\ExamController;
 use App\Http\Controllers\Api\ExamScheduleController;
@@ -34,6 +35,7 @@ use App\Http\Controllers\Api\LeaveTypeController;
 use App\Http\Controllers\Api\LibraryController;
 use App\Http\Controllers\Api\MessageController;
 use App\Http\Controllers\Api\NoticeController;
+use App\Http\Controllers\Api\OnlineTestController;
 use App\Http\Controllers\Api\OwnerController;
 use App\Http\Controllers\Api\PaymentMethodController;
 use App\Http\Controllers\Api\PaymentSubmissionController;
@@ -179,6 +181,11 @@ Route::middleware(['auth:sanctum', 'tenant.user'])->group(function () {
         Route::post('/students/import', [StudentController::class, 'import']);
         Route::get('/students/import-template', [StudentController::class, 'importTemplate']);
         Route::post('/students/{student}', [StudentController::class, 'update']); // multipart update (photo)
+        // Academy: extra courses / batches of a student
+        Route::get('/enrollments', [EnrollmentController::class, 'index']);
+        Route::post('/enrollments', [EnrollmentController::class, 'store']);
+        Route::put('/enrollments/{enrollment}', [EnrollmentController::class, 'update']);
+        Route::delete('/enrollments/{enrollment}', [EnrollmentController::class, 'destroy']);
 
         Route::get('/admission-applications', [AdmissionApplicationController::class, 'index']);
         Route::get('/admission-applications/{id}', [AdmissionApplicationController::class, 'show']);
@@ -244,6 +251,18 @@ Route::middleware(['auth:sanctum', 'tenant.user'])->group(function () {
 
     // ---------- Academics: teachers ----------
     Route::middleware('role:teacher')->group(function () {
+        // Online tests: quizzes & assignments (admin: all, teacher: own)
+        Route::get('/online-tests', [OnlineTestController::class, 'index']);
+        Route::post('/online-tests', [OnlineTestController::class, 'store']);
+        Route::get('/online-tests/{id}', [OnlineTestController::class, 'show'])->whereNumber('id');
+        Route::put('/online-tests/{id}', [OnlineTestController::class, 'update'])->whereNumber('id');
+        Route::delete('/online-tests/{id}', [OnlineTestController::class, 'destroy'])->whereNumber('id');
+        Route::post('/online-tests/{id}/publish', [OnlineTestController::class, 'publish'])->whereNumber('id');
+        Route::post('/online-tests/{id}/attachment', [OnlineTestController::class, 'attachment'])->whereNumber('id');
+        Route::get('/online-tests/{id}/results', [OnlineTestController::class, 'results'])->whereNumber('id');
+        Route::get('/online-tests/{id}/attempts/{attempt}', [OnlineTestController::class, 'attempt'])->whereNumber(['id', 'attempt']);
+        Route::put('/online-tests/{id}/attempts/{attempt}/grade', [OnlineTestController::class, 'grade'])->whereNumber(['id', 'attempt']);
+
         Route::get('/attendance', [AttendanceController::class, 'sheet']);
         Route::post('/attendance', [AttendanceController::class, 'store']);
         Route::get('/attendance/report', [AttendanceController::class, 'monthlyReport']);
@@ -340,6 +359,11 @@ Route::middleware(['auth:sanctum', 'tenant.user'])->group(function () {
     // ---------- Student & parent portal ----------
     Route::middleware('role:student,parent')->prefix('portal')->group(function () {
         Route::get('/children', [PortalController::class, 'children']);
+        Route::get('/online-tests/students/{student}', [OnlineTestController::class, 'studentList']);
+        Route::get('/online-tests/students/{student}/{test}', [OnlineTestController::class, 'studentShow'])->whereNumber('test');
+        Route::post('/online-tests/students/{student}/{test}/start', [OnlineTestController::class, 'start'])->whereNumber('test');
+        Route::post('/online-tests/students/{student}/{test}/save', [OnlineTestController::class, 'save'])->whereNumber('test')->middleware('throttle:60,1');
+        Route::post('/online-tests/students/{student}/{test}/submit', [OnlineTestController::class, 'submit'])->whereNumber('test');
         Route::get('/students/{student}/attendance', [PortalController::class, 'attendance']);
         Route::get('/students/{student}/fees', [PortalController::class, 'fees']);
         Route::get('/students/{student}/invoices/{invoice}/voucher', [PortalController::class, 'voucher']);

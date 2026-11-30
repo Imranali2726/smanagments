@@ -18,7 +18,7 @@ class AcademicSessionController extends CrudController
     protected function rules(Request $request, ?int $id = null): array
     {
         return [
-            'name' => ['required', 'string', 'max:50', Rule::unique('academic_sessions')->ignore($id)],
+            'name' => ['required', 'string', 'max:50', Rule::unique('academic_sessions')->where('school_id', \App\Support\Tenant::id())->ignore($id)],
             'start_date' => 'required|date',
             'end_date' => 'required|date|after:start_date',
             'is_current' => 'nullable|boolean',
