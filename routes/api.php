@@ -85,6 +85,8 @@ Route::post('/login/two-factor', [AuthController::class, 'loginTwoFactor'])->mid
 Route::get('/public/landing', [LandingController::class, 'publicContent'])->middleware('throttle:120,1');
 Route::post('/public/landing/event', [LandingController::class, 'event'])->middleware('throttle:30,1');
 Route::get('/public/site', [WebsiteController::class, 'site'])->middleware('throttle:120,1');
+// Mobile app: check a school code before login
+Route::get('/public/app', [\App\Http\Controllers\Api\MobileController::class, 'config'])->middleware('throttle:60,1');
 
 Route::prefix('public')->middleware('throttle:20,1')->group(function () {
     Route::get('/admission-form', [AdmissionApplicationController::class, 'formOptions']);

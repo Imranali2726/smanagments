@@ -26,6 +26,11 @@ class ResolveTenant
             }
             Tenant::set($school);
             $request->attributes->set('tenant_host', true);
+        } elseif (app()->environment('local') && ($code = $request->header('X-School'))) {
+            // Local development only: the mobile app on a phone cannot open bfs.localhost,
+            // so it calls http://<pc-ip>:8000 and names the school in this header.
+            Tenant::set(School::where('subdomain', strtolower($code))->first());
+            $request->attributes->set('tenant_host', (bool) Tenant::school());
         }
 
         return $next($request);
