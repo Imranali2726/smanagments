@@ -22,6 +22,9 @@ class SmsService
     /** Messages not sent in the last send() call because the SMS limit was reached. */
     public int $blocked = 0;
 
+    /** Messages the gateway rejected in the last send() call. */
+    public int $failed = 0;
+
     /**
      * Sends to every number, using the school's SMS quota (see SmsQuota).
      * When the quota runs out the rest are stored as "blocked" and not sent.
@@ -31,10 +34,11 @@ class SmsService
     public function send(array|string|null $numbers, string $message, ?int $sentBy = null, ?string $channel = null): int
     {
         $channel ??= Setting::get('notification_channel', 'sms');
-        $channels = $channel === 'both' ? ['sms', 'whatsapp'] : [$channel];
+        $channels = $this->channels($channel);
         $numbers = array_values(array_unique(array_filter(array_map([$this, 'normalize'], (array) $numbers))));
         $school = Tenant::school();
         $this->blocked = 0;
+        $this->failed = 0;
         $reached = 0;
 
         foreach ($numbers as $number) {
@@ -49,14 +53,15 @@ class SmsService
                     continue;
                 }
 
-                [$status, $response] = $ch === 'whatsapp'
-                    ? $this->sendWhatsApp($number, $message)
-                    : $this->sendSms($number, $message);
+                [$status, $response] = $this->deliver($ch, $number, $message);
 
-                if ($status === 'failed') {
-                    SmsQuota::refund($school, $credits);
-                } else {
+                // Only messages the gateway accepted use the quota.
+                if ($status === 'sent') {
                     $got = true;
+                } else {
+                    SmsQuota::refund($school, $credits);
+                    $got = $got || $status === 'logged';
+                    $this->failed += $status === 'failed' ? 1 : 0;
                 }
 
                 SmsLog::create([
@@ -78,27 +83,80 @@ class SmsService
         return $reached;
     }
 
-    /** Generic HTTP SMS gateway. Adjust the field names to your provider. */
+    /**
+     * Channels that will really be used. A channel the platform has not set up falls back to
+     * the other one when that one is live (e.g. school picked WhatsApp, only SMS is set up).
+     */
+    public function channels(string $channel): array
+    {
+        $sms = PlatformServices::smsLive();
+        $wa = PlatformServices::whatsappLive();
+        $want = $channel === 'both' ? ['sms', 'whatsapp'] : [$channel];
+        $live = array_values(array_filter($want, fn ($c) => $c === 'sms' ? $sms : $wa));
+        if ($live) {
+            return $live;
+        }
+        if ($sms || $wa) {
+            return [$sms ? 'sms' : 'whatsapp'];
+        }
+
+        return $want;   // nothing set up: messages are only stored (status "logged")
+    }
+
+    /** Send one message on one channel. Returns [status, response]: sent | failed | logged. */
+    public function deliver(string $channel, string $number, string $message): array
+    {
+        return $channel === 'whatsapp' ? $this->sendWhatsApp($number, $message) : $this->sendSms($number, $message);
+    }
+
+    /**
+     * Generic HTTP SMS gateway, configured by the super admin (Services & integrations).
+     * Works with most Pakistani SMS providers: URL, GET/POST and the parameter names are all set there.
+     */
     protected function sendSms(string $number, string $message): array
     {
-        if (config('services.sms.driver') !== 'http') {
-            return ['logged', null];
+        $g = PlatformServices::get('sms');
+        if ($g['driver'] !== 'http') {
+            return ['logged', 'SMS gateway is not set up yet (super admin > Services)'];
         }
-        $url = config('services.sms.url');
-        if (! $url) {
-            return ['failed', 'SMS_API_URL is not configured'];
+        if (! $g['url']) {
+            return ['failed', 'SMS gateway URL is not set'];
+        }
+
+        $to = match ($g['number_format']) {
+            '0' => '0'.substr($number, 2),
+            '+92' => '+'.$number,
+            default => $number,
+        };
+        $params = [];
+        foreach (['api_key', 'username', 'password', 'sender'] as $k) {
+            if ($g['p_'.$k] !== '' && $g[$k] !== '') {
+                $params[$g['p_'.$k]] = $g[$k];
+            }
+        }
+        $params[$g['p_to'] ?: 'to'] = $to;
+        $params[$g['p_message'] ?: 'message'] = $message;
+        if ($g['p_unicode'] !== '') {
+            $params[$g['p_unicode']] = $this->isUnicode($message) ? 1 : 0;   // Urdu SMS
+        }
+        foreach (preg_split('/\r?\n/', (string) $g['extra']) as $line) {
+            if (str_contains($line, '=')) {
+                [$k, $v] = array_map('trim', explode('=', $line, 2));
+                if ($k !== '') {
+                    $params[$k] = $v;
+                }
+            }
         }
 
         try {
-            $res = Http::timeout(15)->asForm()->post($url, [
-                'api_key' => config('services.sms.api_key'),
-                'sender' => config('services.sms.sender'),
-                'to' => $number,
-                'message' => $message,
-                'unicode' => $this->isUnicode($message) ? 1 : 0,   // Urdu SMS
-            ]);
+            $http = Http::timeout(20);
+            $res = strtoupper($g['method']) === 'GET'
+                ? $http->get($g['url'], $params)
+                : ($g['body'] === 'json' ? $http->asJson()->post($g['url'], $params) : $http->asForm()->post($g['url'], $params));
+            $body = mb_substr($res->body(), 0, 1000);
+            $ok = $res->successful() && ($g['success_text'] === '' || stripos($body, $g['success_text']) !== false);
 
-            return [$res->successful() ? 'sent' : 'failed', mb_substr($res->body(), 0, 1000)];
+            return [$ok ? 'sent' : 'failed', $body];
         } catch (Throwable $e) {
             return ['failed', mb_substr($e->getMessage(), 0, 1000)];
         }
@@ -106,32 +164,29 @@ class SmsService
 
     /**
      * WhatsApp Cloud API. Free-form text is delivered only inside the 24-hour customer window;
-     * outside it Meta requires an approved template — set WHATSAPP_TEMPLATE to a template with one
-     * body variable and the message is sent as that variable.
+     * outside it Meta requires an approved template (one body variable; the message is sent as that variable).
      */
     protected function sendWhatsApp(string $number, string $message): array
     {
-        if (config('services.whatsapp.driver') !== 'cloud') {
-            return ['logged', null];
+        $w = PlatformServices::get('whatsapp');
+        if ($w['driver'] !== 'cloud') {
+            return ['logged', 'WhatsApp is not set up yet (super admin > Services)'];
         }
-        $token = config('services.whatsapp.token');
-        $phoneId = config('services.whatsapp.phone_number_id');
-        if (! $token || ! $phoneId) {
-            return ['failed', 'WhatsApp credentials are not configured'];
+        if (! $w['token'] || ! $w['phone_number_id']) {
+            return ['failed', 'WhatsApp credentials are not set'];
         }
 
-        $template = config('services.whatsapp.template');
-        $payload = $template
+        $payload = $w['template']
             ? ['messaging_product' => 'whatsapp', 'to' => $number, 'type' => 'template', 'template' => [
-                'name' => $template,
-                'language' => ['code' => config('services.whatsapp.language', 'en')],
+                'name' => $w['template'],
+                'language' => ['code' => $w['language'] ?: 'en'],
                 'components' => [['type' => 'body', 'parameters' => [['type' => 'text', 'text' => $message]]]],
             ]]
             : ['messaging_product' => 'whatsapp', 'to' => $number, 'type' => 'text', 'text' => ['body' => $message]];
 
         try {
-            $res = Http::timeout(15)->withToken($token)
-                ->post('https://graph.facebook.com/'.config('services.whatsapp.version', 'v21.0')."/{$phoneId}/messages", $payload);
+            $res = Http::timeout(20)->withToken($w['token'])
+                ->post('https://graph.facebook.com/'.($w['version'] ?: 'v21.0')."/{$w['phone_number_id']}/messages", $payload);
 
             return [$res->successful() ? 'sent' : 'failed', mb_substr($res->body(), 0, 1000)];
         } catch (Throwable $e) {

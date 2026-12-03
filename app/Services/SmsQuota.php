@@ -84,12 +84,12 @@ class SmsQuota
             self::message($school, 'SMS limit reached',
                 "Your SMS limit of {$school->sms_limit} messages is used up, so no more SMS / WhatsApp messages will be sent "
                 .'(attendance alerts, fee reminders and messages to parents are paused). '
-                .'Please contact AAS School Manager to add more SMS.');
+                .'To add more SMS, '.lcfirst(PlatformServices::contactLine()).'.', true);
         } elseif ($left > 0 && $left <= max(1, (int) floor($school->sms_limit * self::LOW_SHARE)) && ! $school->sms_low_notified_at) {
             $school->forceFill(['sms_low_notified_at' => now()])->save();
             self::message($school, 'SMS balance is low',
                 "Only {$left} of your {$school->sms_limit} SMS are left. When they finish, no more SMS / WhatsApp messages will be sent. "
-                .'Contact AAS School Manager to add more SMS.');
+                .'To add more SMS, '.lcfirst(PlatformServices::contactLine()).'.');
         }
     }
 
@@ -112,8 +112,15 @@ class SmsQuota
     }
 
     /** In-app message to every admin of the school, from the platform. */
-    protected static function message(School $school, string $subject, string $body): void
+    protected static function message(School $school, string $subject, string $body, bool $alertPlatform = false): void
     {
+        // email too, when the super admin has set up SMTP
+        $emails = User::withoutGlobalScopes()->where('school_id', $school->id)->where('role', 'admin')->where('is_active', true)->pluck('email')->all();
+        PlatformServices::mail($emails, "{$subject} · {$school->name}", "Assalam o Alaikum,\n\n{$body}\n\nAAS School Manager");
+        if ($alertPlatform && ($to = PlatformServices::get('mail')['alert_email'])) {
+            PlatformServices::mail($to, "SMS used up: {$school->name}", "{$school->name} ({$school->subdomain}) has used all {$school->sms_limit} SMS. Add more from Super Admin > Schools > Edit > SMS quota.");
+        }
+
         $from = User::withoutGlobalScopes()->where('role', User::SUPER_ADMIN)->orderBy('id')->value('id');
         if (! $from) {
             return;

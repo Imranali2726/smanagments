@@ -1488,8 +1488,8 @@ M.smsLogs = Crud.page({
     endpoint: '/sms/logs', title: 'SMS / WhatsApp log', singular: 'message', search: 'Number or text', icon: 'send', canDelete: false,
     filters: [{ name: 'channel', label: 'Channel', options: ['sms', 'whatsapp'] }, { name: 'status', label: 'Status', options: ['logged', 'sent', 'failed', 'blocked'] }],
     toolbar: [{ label: 'Send SMS / WhatsApp', icon: 'send', run: () => smsForm() }],
-    intro: 'With SMS_DRIVER=log in .env, messages are only saved here (not really sent). Set up an SMS / WhatsApp API in .env to send for real.',
-    columns: [{ label: 'Time', cls: 'nowrap', render: (r) => fmt.datetime(r.created_at) }, { label: 'To', key: 'to' }, { label: 'Channel', render: (r) => fmt.cap(r.channel) }, { label: 'Message', render: (r) => `<span class="clamp">${esc(r.message)}</span>` }, { label: 'Status', render: (r) => r.status === 'blocked' ? badge('unpaid', 'Not sent · limit reached') : badge(r.status === 'failed' ? 'unpaid' : 'paid', fmt.cap(r.status)) }],
+    intro: 'Every SMS and WhatsApp message your school sends, with its status. Messages use your SMS balance; failed ones are not charged.',
+    columns: [{ label: 'Time', cls: 'nowrap', render: (r) => fmt.datetime(r.created_at) }, { label: 'To', key: 'to' }, { label: 'Channel', render: (r) => fmt.cap(r.channel) }, { label: 'Message', render: (r) => `<span class="clamp">${esc(r.message)}</span>` }, { label: 'Status', render: (r) => r.status === 'blocked' ? badge('unpaid', 'Not sent · limit reached') : (r.status === 'logged' ? badge('pending', 'Saved · not delivered') : badge(r.status === 'failed' ? 'unpaid' : 'paid', fmt.cap(r.status))) }],
 });
 async function smsForm(preset = {}) {
     const { form } = formModal({
@@ -1755,6 +1755,7 @@ Object.assign(Pages, {
             ${field('Library fine per late day', inp('library_fine_per_day', s.library_fine_per_day, 'number'))}
             <h3 class="mt">Notifications & admissions</h3>
             ${field('Notification channel', sel('notification_channel', options(opt(['sms', 'whatsapp', 'both']), { selected: s.notification_channel })))}
+            <small class="muted">Messages go through the SMS / WhatsApp service run by AAS School Manager. If WhatsApp is not available, SMS is sent instead.</small>
             <label class="check"><input type="checkbox" name="sms_on_absence" ${s.sms_on_absence === '1' ? 'checked' : ''}> Notify parents when a student is absent</label>
             <label class="check"><input type="checkbox" name="sms_on_payment" ${s.sms_on_payment === '1' ? 'checked' : ''}> Notify parents when a fee payment is received</label>
             <label class="check"><input type="checkbox" name="online_admission_open" ${s.online_admission_open === '1' ? 'checked' : ''}> Online admission form is open</label>
@@ -3401,11 +3402,16 @@ const SmsQ = {
         try { b = await API.get('/sms/balance'); } catch (e) { return; }
         const tone = SmsQ.tone(b);
         if (!always && tone === 'ok') return;
-        const text = b.unlimited ? `SMS: <b>no limit</b> · ${b.used} used`
+        let text = b.unlimited ? `SMS: <b>no limit</b> · ${b.used} used`
             : b.remaining === 0 ? `<b>Your SMS limit is used up</b> (${b.used} of ${b.limit}). No SMS / WhatsApp messages are being sent: attendance alerts and fee reminders are paused. Contact AAS School Manager to add more SMS.`
             : tone === 'warn' ? `<b>SMS balance is low:</b> only <b>${b.remaining}</b> of ${b.limit} left. Contact AAS School Manager to add more SMS.`
             : `SMS balance: <b>${b.remaining}</b> of ${b.limit} left`;
+        const contact = esc(b.contact || 'Contact AAS School Manager');
+        text = text.replace(/Contact AAS School Manager/g, contact);
         view.insertAdjacentHTML('afterbegin', `<div class="alert ${tone === 'ok' ? 'info' : tone} mb">${icon('send')}<div style="flex:1">${text}${b.unlimited ? '' : SmsQ.bar(b)}</div></div>`);
+        if (always && b.gateway && !b.gateway.sms && !b.gateway.whatsapp) {
+            view.insertAdjacentHTML('afterbegin', `<div class="alert warn mb">${icon('alert')}<div><b>SMS service is not active yet.</b> Messages are saved in the log below but are not delivered to phones. ${contact}.</div></div>`);
+        }
     },
 };
 {
@@ -3413,4 +3419,116 @@ const SmsQ = {
     if (sms) { const base = sms.render; sms.render = async (view, p, q) => { await base(view, p, q); await SmsQ.banner(view, true); }; }
     const home = Router.routes.find((r) => r.pattern === '/');
     if (home) { const base = home.render; home.render = async (view, p, q) => { await base(view, p, q); if (!App.tenant?.disabled_modules?.includes('sms')) await SmsQ.banner(view, false); }; }
+}
+
+/* ===========================================================
+   Super admin: Services & integrations (SMS gateway, WhatsApp, email, support contact)
+   Credentials are saved encrypted on the server and never shown again.
+   =========================================================== */
+const Services = {
+    /** Field with a trusted (static) label and an optional hint. */
+    f(label, input, hint = '') {
+        return `<div class="field"><span>${label}</span>${input}${hint ? `<small class="muted">${hint}</small>` : ''}</div>`;
+    },
+    secret(name, label, set, hint = '') {
+        return Services.f(label + (set ? ' ' + badge('active', 'Saved') : ''),
+            `<input name="${name}" type="password" autocomplete="new-password" placeholder="${set ? 'Leave empty to keep the saved one' : ''}">`
+            + (set ? `<label class="check" style="margin-top:.3rem"><input type="checkbox" name="clear_${name}"> Remove the saved ${label.toLowerCase()}</label>` : ''), hint);
+    },
+    dot(on, yes = 'Live', no = 'Not set up') { return on ? badge('active', yes) : badge('pending', no); },
+    async page(view) {
+        const d = await API.get('/platform/services');
+        const s = d.sms, w = d.whatsapp, m = d.mail, c = d.support;
+        const o = (list, cur) => list.map(([v, t]) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${t}</option>`).join('');
+        view.innerHTML = `
+        <div class="alert info mb">${icon('lock')}<div>Only the super admin can see and change these settings. Passwords and API keys are saved encrypted and are never shown again; leave a key empty to keep the saved one. Schools cannot see or change any of this; they only see their SMS balance.</div></div>
+        <div class="grid-2">
+        <div>
+        <form class="card" id="svSms"><div class="card-head"><h2>SMS gateway</h2>${Services.dot(d.status.sms)}</div><div class="card-body">
+            <p class="muted">Every school's SMS go through this account. Get the API URL and key from your SMS provider (e.g. a branded-SMS company in Pakistan) and copy their parameter names below.</p>
+            <div class="form-row">${Services.f('Status', `<select name="driver">${o([['log', 'Off: only save messages (testing)'], ['http', 'Live: send through the gateway']], s.driver)}</select>`)}${Services.f('Provider name', inp('provider', s.provider, 'text', 'placeholder="For your reference"'))}</div>
+            ${Services.f('API URL', inp('url', s.url, 'url', 'placeholder="https://provider.com/api/send"'), 'The address your provider gives for sending one SMS.')}
+            <div class="form-row">${Services.f('Method', `<select name="method">${o([['POST', 'POST'], ['GET', 'GET']], s.method)}</select>`)}${Services.f('POST body', `<select name="body">${o([['form', 'Form fields'], ['json', 'JSON']], s.body)}</select>`)}</div>
+            <div class="form-row">${Services.secret('api_key', 'API key', s.api_key_set)}${Services.f('Sender ID / mask', inp('sender', s.sender, 'text', 'placeholder="e.g. AAS-SCHOOL"'))}</div>
+            <div class="form-row">${Services.f('Username (if needed)', inp('username', s.username))}${Services.secret('password', 'Password', s.password_set)}</div>
+            <details class="mt"><summary><b>Parameter names</b> (match your provider's documentation)</summary>
+                <div class="form-row mt">${Services.f('API key field', inp('p_api_key', s.p_api_key))}${Services.f('Sender field', inp('p_sender', s.p_sender))}</div>
+                <div class="form-row">${Services.f('Username field', inp('p_username', s.p_username, 'text', 'placeholder="empty = not sent"'))}${Services.f('Password field', inp('p_password', s.p_password, 'text', 'placeholder="empty = not sent"'))}</div>
+                <div class="form-row">${Services.f('Number field *', inp('p_to', s.p_to))}${Services.f('Message field *', inp('p_message', s.p_message))}</div>
+                <div class="form-row">${Services.f('Urdu / unicode flag field', inp('p_unicode', s.p_unicode, 'text', 'placeholder="empty = not sent"'), 'Sends 1 for Urdu messages, 0 otherwise.')}${Services.f('Number format', `<select name="number_format">${o([['92', '923001234567'], ['0', '03001234567'], ['+92', '+923001234567']], s.number_format)}</select>`)}</div>
+                ${Services.f('Extra fixed fields', `<textarea name="extra" rows="2" placeholder="one per line, e.g. type=text">${esc(s.extra)}</textarea>`)}
+                ${Services.f('Success text', inp('success_text', s.success_text, 'text', 'placeholder="e.g. OK or success"'), 'Optional. If set, the reply must contain this text to count as sent (many providers reply 200 even on errors).')}
+            </details>
+            <div class="flex mt" style="gap:.5rem;flex-wrap:wrap"><button class="btn">Save SMS gateway</button><button type="button" class="btn secondary" data-test="sms">${icon('send')} Send test SMS</button></div>
+        </div></form>
+
+        <form class="card mt" id="svSupport"><div class="card-head"><h2>Support contact</h2></div><div class="card-body">
+            <p class="muted">Shown to schools in messages like "SMS limit reached: contact AAS School Manager…".</p>
+            <div class="form-row">${Services.f('WhatsApp', inp('whatsapp', c.whatsapp, 'text', 'placeholder="0300 9712726"'))}${Services.f('Phone', inp('phone', c.phone))}</div>
+            ${Services.f('Email', inp('email', c.email, 'email', 'placeholder="info@aasschoolmanager.com"'))}
+            <button class="btn">Save support contact</button>
+        </div></form>
+        </div>
+        <div>
+        <form class="card" id="svWa"><div class="card-head"><h2>WhatsApp (Meta Cloud API)</h2>${Services.dot(d.status.whatsapp)}</div><div class="card-body">
+            <p class="muted">Used when a school chooses WhatsApp (or both) in its settings. If WhatsApp is not set up, those schools get SMS instead. Outside 24 hours of the parent's last message, Meta only delivers an approved template.</p>
+            ${Services.f('Status', `<select name="driver">${o([['log', 'Off'], ['cloud', 'Live: Meta Cloud API']], w.driver)}</select>`)}
+            ${Services.secret('token', 'Access token', w.token_set, 'A permanent system-user token from Meta Business settings.')}
+            <div class="form-row">${Services.f('Phone number ID', inp('phone_number_id', w.phone_number_id))}${Services.f('API version', inp('version', w.version))}</div>
+            <div class="form-row">${Services.f('Template name', inp('template', w.template, 'text', 'placeholder="optional"'), 'Approved template with one body variable {{1}}.')}${Services.f('Template language', inp('language', w.language))}</div>
+            <div class="flex mt" style="gap:.5rem;flex-wrap:wrap"><button class="btn">Save WhatsApp</button><button type="button" class="btn secondary" data-test="whatsapp">${icon('send')} Send test message</button></div>
+        </div></form>
+
+        <form class="card mt" id="svMail"><div class="card-head"><h2>Email (SMTP)</h2>${Services.dot(d.status.mail, 'On', 'Off')}</div><div class="card-body">
+            <p class="muted">For emails from the platform: SMS-limit alerts to school admins and to you. For your cPanel mailbox: host <b>premium121.web-hosting.com</b>, port 465, SSL, and the full email address as username.</p>
+            <label class="check"><input type="checkbox" name="enabled" ${m.enabled ? 'checked' : ''}> Send emails</label>
+            <div class="form-row mt">${Services.f('SMTP host', inp('host', m.host, 'text', 'placeholder="mail.example.com"'))}${Services.f('Port', inp('port', m.port, 'number'))}</div>
+            <div class="form-row">${Services.f('Security', `<select name="encryption">${o([['ssl', 'SSL (465)'], ['tls', 'TLS / STARTTLS (587)'], ['none', 'None']], m.encryption)}</select>`)}${Services.f('Username', inp('username', m.username, 'text', 'autocomplete="off"'))}</div>
+            ${Services.secret('password', 'Password', m.password_set)}
+            <div class="form-row">${Services.f('From address', inp('from_address', m.from_address, 'email', 'placeholder="info@aasschoolmanager.com"'))}${Services.f('From name', inp('from_name', m.from_name))}</div>
+            ${Services.f('Your alert email', inp('alert_email', m.alert_email, 'email'), 'You get an email here when a school uses up its SMS.')}
+            <div class="flex mt" style="gap:.5rem;flex-wrap:wrap"><button class="btn">Save email</button><button type="button" class="btn secondary" data-test="mail">${icon('send')} Send test email</button></div>
+        </div></form>
+        </div></div>`;
+
+        const bind = (id, section, prep = (v) => v) => {
+            const f = $('#' + id, view);
+            f.onsubmit = async (e) => {
+                e.preventDefault();
+                const btn = $('button:not([type=button])', f); btn.disabled = true;
+                try { toast((await API.put('/platform/services/' + section, prep(formValues(f)))).message); Services.page(view); } catch (err) { toast(err.message, 'error'); btn.disabled = false; }
+            };
+        };
+        bind('svSms', 'sms'); bind('svWa', 'whatsapp'); bind('svSupport', 'support');
+        bind('svMail', 'mail', (v) => ({ ...v, port: +v.port || 465 }));
+
+        $$('[data-test]', view).forEach((b) => (b.onclick = () => {
+            const sec = b.dataset.test, isMail = sec === 'mail';
+            const mm = formModal({
+                title: isMail ? 'Send a test email' : sec === 'sms' ? 'Send a test SMS' : 'Send a test WhatsApp message',
+                submitText: 'Send test',
+                fields: `<p class="muted">Save your changes first; the test uses the saved settings. No school's SMS balance is used.</p>
+                    ${Services.f(isMail ? 'Email address *' : 'Mobile number *', inp('to', isMail ? (m.alert_email || '') : '', isMail ? 'email' : 'tel', 'required placeholder="' + (isMail ? 'you@example.com' : '03001234567') + '"'))}
+                    ${isMail ? '' : Services.f('Message', inp('message', '', 'text', 'placeholder="Test message from AAS School Manager"'))}
+                    <pre id="tRes" class="muted" style="white-space:pre-wrap;max-height:160px;overflow:auto;display:none"></pre>`,
+                onSubmit: async (v) => {
+                    const out = $('#tRes', mm.el);
+                    try { const r = await API.post(`/platform/services/${sec}/test`, v); toast(r.message, r.ok ? undefined : 'error'); out.style.display = 'block'; out.textContent = r.message + (r.response ? '\n\nGateway reply:\n' + r.response : ''); }
+                    catch (err) { out.style.display = 'block'; out.textContent = err.message; toast(err.message, 'error'); }
+                },
+            });
+        }));
+    },
+};
+{
+    const base = Platform.activate.bind(Platform);
+    Platform.activate = function () {
+        const was = this.active;
+        base();
+        if (was) return;
+        const i = NAV.findIndex((n) => n[0] === 'section' && n[1] === 'Website');
+        const entry = [['section', 'Platform'], ['/services', 'Services & integrations', 'settings']];
+        if (i >= 0) NAV.splice(i, 0, ...entry); else NAV.push(...entry);
+        Router.add('/services', 'Services & integrations', Services.page);
+    };
 }

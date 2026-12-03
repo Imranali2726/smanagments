@@ -110,6 +110,11 @@ Route::middleware(['auth:sanctum', 'tenant.user', 'superadmin'])->prefix('platfo
     Route::put('/landing', [LandingController::class, 'update']);
     Route::get('/landing/stats', [LandingController::class, 'stats']);
 
+    // Platform services: SMS gateway, WhatsApp, email (SMTP), support contact
+    Route::get('/services', [\App\Http\Controllers\Api\PlatformServiceController::class, 'index']);
+    Route::put('/services/{section}', [\App\Http\Controllers\Api\PlatformServiceController::class, 'update']);
+    Route::post('/services/{section}/test', [\App\Http\Controllers\Api\PlatformServiceController::class, 'test'])->middleware('throttle:10,1');
+
     // Multi-campus school groups
     Route::get('/groups', [PlatformController::class, 'groups']);
     Route::post('/groups', [PlatformController::class, 'storeGroup']);

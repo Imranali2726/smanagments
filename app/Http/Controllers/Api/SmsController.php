@@ -42,21 +42,28 @@ class SmsController extends Controller
         };
 
         $balance = SmsQuota::balance(Tenant::school());
-        abort_if($balance['remaining'] === 0, 422, 'Your SMS limit is used up, so the message was not sent. Contact AAS School Manager to add more SMS.');
+        abort_if($balance['remaining'] === 0, 422, 'Your SMS limit is used up, so the message was not sent. To add more SMS, '.lcfirst(\App\Services\PlatformServices::contactLine()).'.');
 
         $count = $sms->send($numbers, $data['message'], $request->user()->id, $data['channel'] ?? null);
-        $msg = "Sent to {$count} number(s).";
+        $live = \App\Services\PlatformServices::smsLive() || \App\Services\PlatformServices::whatsappLive();
+        $msg = $live ? "Sent to {$count} number(s)." : "Saved {$count} message(s), but they were NOT delivered: the SMS service is not set up yet. ".\App\Services\PlatformServices::contactLine().'.';
+        if ($sms->failed) {
+            $msg .= " {$sms->failed} message(s) failed at the SMS gateway (see the log below). They were not charged.";
+        }
         if ($sms->blocked) {
             $msg .= " {$sms->blocked} message(s) were not sent because your SMS limit is used up.";
         }
 
-        return response()->json(['message' => $msg, 'sent' => $count, 'blocked' => $sms->blocked, 'balance' => SmsQuota::balance(Tenant::school()?->refresh())]);
+        return response()->json(['message' => $msg, 'sent' => $count, 'blocked' => $sms->blocked, 'failed' => $sms->failed, 'balance' => SmsQuota::balance(Tenant::school()?->refresh())]);
     }
 
     /** GET /sms/balance */
     public function balance(): JsonResponse
     {
-        return response()->json(SmsQuota::balance(Tenant::school()?->refresh()));
+        return response()->json(SmsQuota::balance(Tenant::school()?->refresh()) + [
+            'gateway' => ['sms' => \App\Services\PlatformServices::smsLive(), 'whatsapp' => \App\Services\PlatformServices::whatsappLive()],
+            'contact' => \App\Services\PlatformServices::contactLine(),
+        ]);
     }
 
     /** GET /sms/logs?status=&search= */
