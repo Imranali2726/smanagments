@@ -102,6 +102,8 @@ Route::middleware(['auth:sanctum', 'tenant.user', 'superadmin'])->prefix('platfo
     Route::put('/schools/{school}', [PlatformController::class, 'update']);
     Route::post('/schools/{school}/admin-password', [PlatformController::class, 'resetAdmin']);
     Route::put('/schools/{school}/admin-login', [PlatformController::class, 'updateAdminLogin']);
+    Route::get('/schools/{school}/sms', [PlatformController::class, 'smsHistory']);
+    Route::post('/schools/{school}/sms', [PlatformController::class, 'smsCredit']);
 
     // Main landing page content (aasschoolmanager.com)
     Route::get('/landing', [LandingController::class, 'show']);
@@ -226,6 +228,7 @@ Route::middleware(['auth:sanctum', 'tenant.user'])->group(function () {
 
         Route::post('/sms/send', [SmsController::class, 'send']);
         Route::get('/sms/logs', [SmsController::class, 'logs']);
+        Route::get('/sms/balance', [SmsController::class, 'balance']);
 
         Route::get('/reports/student-strength', [ReportController::class, 'studentStrength']);
     });

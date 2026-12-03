@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Setting;
 use App\Models\SmsLog;
+use App\Support\Tenant;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -18,18 +19,45 @@ use Throwable;
  */
 class SmsService
 {
-    /** @return int number of recipients processed */
+    /** Messages not sent in the last send() call because the SMS limit was reached. */
+    public int $blocked = 0;
+
+    /**
+     * Sends to every number, using the school's SMS quota (see SmsQuota).
+     * When the quota runs out the rest are stored as "blocked" and not sent.
+     *
+     * @return int number of recipients that got at least one message
+     */
     public function send(array|string|null $numbers, string $message, ?int $sentBy = null, ?string $channel = null): int
     {
         $channel ??= Setting::get('notification_channel', 'sms');
         $channels = $channel === 'both' ? ['sms', 'whatsapp'] : [$channel];
         $numbers = array_values(array_unique(array_filter(array_map([$this, 'normalize'], (array) $numbers))));
+        $school = Tenant::school();
+        $this->blocked = 0;
+        $reached = 0;
 
         foreach ($numbers as $number) {
+            $got = false;
             foreach ($channels as $ch) {
+                $credits = SmsQuota::credits($message, $ch);
+                if (! SmsQuota::take($school, $credits)) {
+                    $this->blocked++;
+                    SmsLog::create(['to' => $number, 'channel' => $ch, 'message' => $message, 'status' => 'blocked',
+                        'response' => 'SMS limit reached', 'sent_by' => $sentBy]);
+
+                    continue;
+                }
+
                 [$status, $response] = $ch === 'whatsapp'
                     ? $this->sendWhatsApp($number, $message)
                     : $this->sendSms($number, $message);
+
+                if ($status === 'failed') {
+                    SmsQuota::refund($school, $credits);
+                } else {
+                    $got = true;
+                }
 
                 SmsLog::create([
                     'to' => $number,
@@ -40,9 +68,14 @@ class SmsService
                     'sent_by' => $sentBy,
                 ]);
             }
+            $reached += $got ? 1 : 0;
         }
 
-        return count($numbers);
+        if ($numbers) {
+            SmsQuota::notify($school);
+        }
+
+        return $reached;
     }
 
     /** Generic HTTP SMS gateway. Adjust the field names to your provider. */

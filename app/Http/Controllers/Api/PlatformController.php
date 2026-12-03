@@ -171,6 +171,40 @@ class PlatformController extends Controller
         return response()->json(['message' => "Password reset for {$admin->email}. Two-factor login is off for this account until they set it up again."]);
     }
 
+    /** GET /platform/schools/{school}/sms  balance + history */
+    public function smsHistory(School $school): JsonResponse
+    {
+        return response()->json([
+            'balance' => \App\Services\SmsQuota::balance($school),
+            'sent_this_month' => \App\Models\SmsLog::withoutGlobalScopes()->where('school_id', $school->id)
+                ->whereIn('status', ['sent', 'logged'])->where('created_at', '>=', now()->startOfMonth())->count(),
+            'history' => \App\Models\SmsCredit::with('addedBy:id,name')->where('school_id', $school->id)->latest()->limit(50)->get(),
+        ]);
+    }
+
+    /**
+     * POST /platform/schools/{school}/sms  { type: add|set|unlimited|reset, amount?, note? }
+     * add: give more SMS · set: total limit · unlimited: no limit · reset: used back to 0
+     */
+    public function smsCredit(Request $request, School $school): JsonResponse
+    {
+        $data = $request->validate([
+            'type' => 'required|in:add,set,unlimited,reset',
+            'amount' => 'required_if:type,add,set|nullable|integer|min:1|max:10000000',
+            'note' => 'nullable|string|max:255',
+        ]);
+        \App\Services\SmsQuota::change($school, $data['type'], (int) ($data['amount'] ?? 0), $data['note'] ?? null, $request->user()->id);
+        $b = \App\Services\SmsQuota::balance($school->fresh());
+        $msg = match ($data['type']) {
+            'add' => "{$data['amount']} SMS added. {$school->name} now has {$b['remaining']} SMS left.",
+            'set' => "SMS limit set to {$data['amount']}. {$b['remaining']} left.",
+            'unlimited' => "{$school->name} can now send unlimited SMS.",
+            'reset' => 'Used SMS count reset to 0.',
+        };
+
+        return response()->json(['message' => $msg, 'balance' => $b]);
+    }
+
     public function modules(): JsonResponse
     {
         return response()->json(['data' => array_keys(Tenant::MODULES)]);
@@ -189,6 +223,7 @@ class PlatformController extends Controller
             'contact_person' => 'nullable|string|max:255',
             'plan' => 'nullable|string|max:40',
             'student_limit' => 'nullable|integer|min:1',
+            'sms_limit' => 'nullable|integer|min:0',
             'expires_at' => 'nullable|date',
             'status' => 'nullable|in:active,suspended',
             'disabled_modules' => 'nullable|array',
@@ -201,7 +236,7 @@ class PlatformController extends Controller
 
     private function schoolFields(array $data): array
     {
-        $fields = collect($data)->only(['name', 'type', 'subdomain', 'email', 'phone', 'city', 'address', 'contact_person', 'plan', 'student_limit', 'expires_at', 'status', 'disabled_modules', 'notes', 'group_id', 'campus_name'])->all();
+        $fields = collect($data)->only(['name', 'type', 'subdomain', 'email', 'phone', 'city', 'address', 'contact_person', 'plan', 'student_limit', 'sms_limit', 'expires_at', 'status', 'disabled_modules', 'notes', 'group_id', 'campus_name'])->all();
         $fields['subdomain'] = strtolower($fields['subdomain']);
         $fields['plan'] = $fields['plan'] ?? 'standard';
         $fields['status'] = $fields['status'] ?? 'active';

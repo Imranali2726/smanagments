@@ -1486,10 +1486,10 @@ M.notices = Crud.page({
 });
 M.smsLogs = Crud.page({
     endpoint: '/sms/logs', title: 'SMS / WhatsApp log', singular: 'message', search: 'Number or text', icon: 'send', canDelete: false,
-    filters: [{ name: 'channel', label: 'Channel', options: ['sms', 'whatsapp'] }, { name: 'status', label: 'Status', options: ['logged', 'sent', 'failed'] }],
+    filters: [{ name: 'channel', label: 'Channel', options: ['sms', 'whatsapp'] }, { name: 'status', label: 'Status', options: ['logged', 'sent', 'failed', 'blocked'] }],
     toolbar: [{ label: 'Send SMS / WhatsApp', icon: 'send', run: () => smsForm() }],
     intro: 'With SMS_DRIVER=log in .env, messages are only saved here (not really sent). Set up an SMS / WhatsApp API in .env to send for real.',
-    columns: [{ label: 'Time', cls: 'nowrap', render: (r) => fmt.datetime(r.created_at) }, { label: 'To', key: 'to' }, { label: 'Channel', render: (r) => fmt.cap(r.channel) }, { label: 'Message', render: (r) => `<span class="clamp">${esc(r.message)}</span>` }, { label: 'Status', render: (r) => badge(r.status === 'failed' ? 'unpaid' : 'paid', fmt.cap(r.status)) }],
+    columns: [{ label: 'Time', cls: 'nowrap', render: (r) => fmt.datetime(r.created_at) }, { label: 'To', key: 'to' }, { label: 'Channel', render: (r) => fmt.cap(r.channel) }, { label: 'Message', render: (r) => `<span class="clamp">${esc(r.message)}</span>` }, { label: 'Status', render: (r) => r.status === 'blocked' ? badge('unpaid', 'Not sent · limit reached') : badge(r.status === 'failed' ? 'unpaid' : 'paid', fmt.cap(r.status)) }],
 });
 async function smsForm(preset = {}) {
     const { form } = formModal({
@@ -1507,6 +1507,20 @@ async function smsForm(preset = {}) {
     });
     const sync = () => { const a = $('[name=audience]', form).value; [['school_class_id', 'class'], ['section_id', 'section'], ['numbers', 'custom']].forEach(([n, k]) => $(`[name=${n}]`, form).closest('.field').classList.toggle('hidden', a !== k)); };
     $('[name=audience]', form).onchange = sync; sync();
+    // credits estimate + current balance
+    const msg = $('[name=message]', form);
+    msg.closest('.field').insertAdjacentHTML('afterend', '<small class="muted" id="smsEst"></small>');
+    let bal = null;
+    const est = () => {
+        const t = msg.value, uni = /[^\x00-\x7F]/.test(t), n = [...t].length;
+        const parts = !n ? 0 : (n <= (uni ? 70 : 160) ? 1 : Math.ceil(n / (uni ? 67 : 153)));
+        const ch = $('[name=channel]', form).value;
+        $('#smsEst', form).innerHTML = `${n} characters${uni ? ' (Urdu)' : ''} · ${parts} SMS per number${ch === 'both' ? ' + 1 WhatsApp' : ''}${ch === 'whatsapp' ? ' (WhatsApp: 1 per number)' : ''}`
+            + (bal && !bal.unlimited ? ` · <b>${bal.remaining}</b> SMS left` : '');
+    };
+    msg.oninput = est; $('[name=channel]', form).addEventListener('change', est);
+    API.get('/sms/balance').then((b) => { bal = b; est(); }).catch(() => {});
+    est();
 }
 
 /* ----- Settings ----- */
@@ -2423,10 +2437,11 @@ const Platform = {
         const { data } = await API.get('/platform/schools', { search: q.search, status: q.status });
         const list = $('#list', view);
         if (!data.length) { list.innerHTML = emptyHtml('No schools found', 'Click "Add school" to register the first one.', 'cap'); return; }
-        list.innerHTML = `<div class="table-wrap"><table class="table"><thead><tr><th>School</th><th>Address</th><th>Plan</th><th>Students</th><th>Expires</th><th>Status</th><th></th></tr></thead><tbody>
+        list.innerHTML = `<div class="table-wrap"><table class="table"><thead><tr><th>School</th><th>Address</th><th>Plan</th><th>Students</th><th>SMS</th><th>Expires</th><th>Status</th><th></th></tr></thead><tbody>
         ${data.map((s, i) => `<tr><td><b>${esc(s.name)}</b>${s.type === 'academy' ? ' ' + badge('info', 'Academy') : ''}${s.group ? ` ${badge('info', s.group.name + (s.campus_name ? ' · ' + s.campus_name : ''))}` : ''}<br><small>${esc(s.city || '')}${s.admin ? ' · ' + esc(s.admin.email) : ''}</small></td>
             <td><a href="${esc(schoolUrl(s.subdomain))}" target="_blank">${esc(s.subdomain)}.${appDomain()}</a></td>
             <td>${fmt.cap(s.plan)}</td><td>${s.students_count}${s.student_limit ? ` / ${s.student_limit}` : ''}<br><small>${s.teachers_count} staff</small></td>
+            <td class="nowrap">${SmsQ.cell(s)}</td>
             <td class="nowrap">${s.expires_at ? fmt.date(s.expires_at) : '<small>No expiry</small>'}</td><td>${Platform.statusBadge(s)}</td>
             <td class="right nowrap"><a class="btn ghost sm" href="#/schools/${s.id}" title="Edit">${icon('edit')}</a>
                 <button class="btn ghost sm" data-pw="${i}" title="Reset admin password">${icon('user')}</button>
@@ -2468,10 +2483,12 @@ const Platform = {
             <div class="grid" style="align-content:start">
                 <div class="card"><div class="card-head"><h2>Plan & subscription</h2></div><div class="card-body form">
                     <div class="form-row">${field('Plan', sel('plan', options(PLANS, { selected: s.plan })))}${field('Student limit', inp('student_limit', s.student_limit ?? '', 'number', 'min="1" placeholder="No limit"'))}</div>
+                    ${id ? '' : field('SMS limit', inp('sms_limit', '', 'number', 'min="0" placeholder="Empty = no limit"'))}
                     <div class="form-row">${field('Valid till', inp('expires_at', s.expires_at || (id ? '' : nextYear), 'date'))}${field('Status', sel('status', options([{ id: 'active', name: 'Active' }, { id: 'suspended', name: 'Suspended' }], { selected: s.status })))}</div>
                     ${field('Campus name (if part of a school group)', inp('campus_name', s.campus_name, 'text', 'placeholder="e.g. Gulberg Campus"'))}
                     ${field('Notes (only you see these)', `<textarea name="notes" rows="2">${esc(s.notes || '')}</textarea>`)}
                 </div></div>
+                ${id ? '<div class="card" id="smsCard">' + loadingHtml() + '</div>' : ''}
                 <div class="card"><div class="card-head"><h2>Modules</h2><span class="flex"><button type="button" class="btn ghost sm" id="allOn">All on</button></span></div><div class="card-body">
                     <p class="muted">Core features (students, staff, classes, attendance, fees, notices, messages, reports) are always on.</p>
                     <div class="grid-2" style="gap:.4rem">${Object.entries(MODULE_INFO).map(([k, [label]]) => `<label class="check"><input type="checkbox" data-mod="${k}" ${off.has(k) ? '' : 'checked'}> ${esc(label)}</label>`).join('')}</div>
@@ -2485,7 +2502,7 @@ const Platform = {
         f.subdomain.addEventListener('keydown', () => (f.subdomain.dataset.touched = 1));
         prev();
         $('#allOn', view).onclick = () => $$('[data-mod]', f).forEach((c) => (c.checked = true));
-        if (id) Platform.bindAdminLogin(view, s);
+        if (id) { Platform.bindAdminLogin(view, s); SmsQ.card($('#smsCard', view), s); }
         const typeHint = () => {
             const ac = f.type.value === 'academy';
             $('#typeHint', view).textContent = ac
@@ -3320,3 +3337,80 @@ const Enroll = {
         if (!e && f) f.school_class_id.onchange = () => { f.section_id.innerHTML = '<option value="">Select batch</option>' + secOpts(f.school_class_id.value); };
     },
 };
+
+/* ===========================================================
+   SMS quota: super admin gives SMS, school sees its balance
+   =========================================================== */
+const SmsQ = {
+    pct(b) { return b.unlimited || !b.limit ? 0 : Math.min(100, Math.round((b.used / b.limit) * 100)); },
+    tone(b) { return b.unlimited ? 'ok' : b.remaining === 0 ? 'bad' : b.remaining <= Math.max(1, Math.floor(b.limit * 0.1)) ? 'warn' : 'ok'; },
+    bar(b) {
+        const c = { ok: '#16a34a', warn: '#d97706', bad: '#dc2626' }[SmsQ.tone(b)];
+        return `<div style="height:8px;border-radius:6px;background:#e5e7eb;overflow:hidden;margin:.4rem 0"><i style="display:block;height:100%;width:${SmsQ.pct(b)}%;background:${c}"></i></div>`;
+    },
+    /** Super admin schools list cell. */
+    cell(s) {
+        if (s.sms_limit == null) return `<small>No limit</small><br><small>${s.sms_used || 0} used</small>`;
+        const left = Math.max(0, s.sms_limit - (s.sms_used || 0));
+        const b = { limit: s.sms_limit, used: s.sms_used || 0, remaining: left, unlimited: false };
+        return `${left === 0 ? badge('unpaid', '0 left') : left <= Math.max(1, Math.floor(s.sms_limit * 0.1)) ? badge('pending', left + ' left') : `<b>${left}</b> left`}<br><small>${b.used} / ${b.limit} used</small>`;
+    },
+    /** Super admin: SMS card on the edit-school page. */
+    async card(host, s) {
+        if (!host) return;
+        let d;
+        try { d = await API.get(`/platform/schools/${s.id}/sms`); } catch (e) { host.innerHTML = `<div class="card-body"><div class="alert warn">${icon('alert')}<div>${esc(e.message)} (run the database migration)</div></div></div>`; return; }
+        const b = d.balance;
+        const label = { add: 'Added', set: 'Limit set to', unlimited: 'Made unlimited', reset: 'Used count reset' };
+        host.innerHTML = `<div class="card-head"><h2>SMS quota</h2>${b.unlimited ? badge('active', 'No limit') : badge(SmsQ.tone(b) === 'ok' ? 'active' : 'unpaid', b.remaining + ' left')}</div><div class="card-body">
+            ${b.unlimited ? `<p>This school can send <b>unlimited</b> SMS. <b>${b.used}</b> used so far.</p>`
+                : `<p><b>${b.used}</b> of <b>${b.limit}</b> SMS used · <b>${b.remaining}</b> left</p>${SmsQ.bar(b)}`}
+            <small class="muted">${d.sent_this_month} message(s) sent this month. 1 SMS = 160 characters (70 in Urdu); a WhatsApp message = 1. When the SMS finish, nothing more is sent and the school admin gets a message.</small>
+            <div class="flex mt" style="flex-wrap:wrap;gap:.4rem">
+                <button type="button" class="btn sm" data-q="add">${icon('plus')} Add SMS</button>
+                <button type="button" class="btn secondary sm" data-q="set">Set limit</button>
+                ${b.unlimited ? '' : '<button type="button" class="btn ghost sm" data-q="unlimited">Make unlimited</button>'}
+                <button type="button" class="btn ghost sm" data-q="reset">Reset used to 0</button>
+            </div>
+            ${d.history.length ? `<h3 class="mt">History</h3><ul class="list">${d.history.map((h) => `<li class="item-row"><div class="grow"><b>${label[h.type] || h.type}${['add', 'set'].includes(h.type) ? ' ' + h.amount : ''}</b>${h.note ? ` · <small>${esc(h.note)}</small>` : ''}<br><small>${fmt.datetime(h.created_at)}${h.added_by ? ' · ' + esc(h.added_by.name) : ''}</small></div></li>`).join('')}</ul>` : ''}
+        </div>`;
+        $$('[data-q]', host).forEach((btn) => (btn.onclick = async () => {
+            const type = btn.dataset.q;
+            if (type === 'unlimited' || type === 'reset') {
+                const q = type === 'unlimited' ? `Let ${s.name} send unlimited SMS?` : `Reset the used SMS of ${s.name} to 0? The limit (${b.limit ?? 'none'}) stays the same, so they get the full quota again.`;
+                if (!(await confirmBox(q, { okText: 'Yes, continue' }))) return;
+                try { toast((await API.post(`/platform/schools/${s.id}/sms`, { type })).message); SmsQ.card(host, s); } catch (e) { toast(e.message, 'error'); }
+                return;
+            }
+            formModal({
+                title: type === 'add' ? `Add SMS · ${s.name}` : `Set SMS limit · ${s.name}`, submitText: type === 'add' ? 'Add SMS' : 'Set limit',
+                fields: `<p>${type === 'add' ? `These are added to what is left (now: <b>${b.unlimited ? 'no limit' : b.remaining + ' left'}</b>).` : `Total SMS this school may use. <b>${b.used}</b> are already used.`}</p>
+                    <div class="flex" style="gap:.4rem;flex-wrap:wrap;margin-bottom:.5rem">${[500, 1000, 2000, 5000].map((n) => `<button type="button" class="btn ghost sm" data-n="${n}">${n}</button>`).join('')}</div>
+                    ${field('Number of SMS *', inp('amount', '', 'number', 'min="1" required'))}${field('Note (e.g. paid, invoice no.)', inp('note', ''))}`,
+                onSubmit: async (v, _f, close) => {
+                    if (!(await confirmBox(type === 'add' ? `Add ${v.amount} SMS to ${s.name}?` : `Set the SMS limit of ${s.name} to ${v.amount}?`, { okText: 'Yes' }))) return;
+                    toast((await API.post(`/platform/schools/${s.id}/sms`, { type, amount: +v.amount, note: v.note || null })).message); close(); SmsQ.card(host, s);
+                },
+            });
+            $$('[data-n]').forEach((x) => (x.onclick = () => { const a = $('.modal [name=amount]'); if (a) a.value = x.dataset.n; }));
+        }));
+    },
+    /** School side: balance banner (SMS page always, dashboard only when low / out). */
+    async banner(view, always) {
+        let b;
+        try { b = await API.get('/sms/balance'); } catch (e) { return; }
+        const tone = SmsQ.tone(b);
+        if (!always && tone === 'ok') return;
+        const text = b.unlimited ? `SMS: <b>no limit</b> · ${b.used} used`
+            : b.remaining === 0 ? `<b>Your SMS limit is used up</b> (${b.used} of ${b.limit}). No SMS / WhatsApp messages are being sent: attendance alerts and fee reminders are paused. Contact AAS School Manager to add more SMS.`
+            : tone === 'warn' ? `<b>SMS balance is low:</b> only <b>${b.remaining}</b> of ${b.limit} left. Contact AAS School Manager to add more SMS.`
+            : `SMS balance: <b>${b.remaining}</b> of ${b.limit} left`;
+        view.insertAdjacentHTML('afterbegin', `<div class="alert ${tone === 'ok' ? 'info' : tone} mb">${icon('send')}<div style="flex:1">${text}${b.unlimited ? '' : SmsQ.bar(b)}</div></div>`);
+    },
+};
+{
+    const sms = Router.routes.find((r) => r.pattern === '/sms');
+    if (sms) { const base = sms.render; sms.render = async (view, p, q) => { await base(view, p, q); await SmsQ.banner(view, true); }; }
+    const home = Router.routes.find((r) => r.pattern === '/');
+    if (home) { const base = home.render; home.render = async (view, p, q) => { await base(view, p, q); if (!App.tenant?.disabled_modules?.includes('sms')) await SmsQ.banner(view, false); }; }
+}

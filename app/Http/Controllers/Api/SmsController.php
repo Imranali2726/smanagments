@@ -7,7 +7,9 @@ use App\Models\Guardian;
 use App\Models\SmsLog;
 use App\Models\Student;
 use App\Models\Teacher;
+use App\Services\SmsQuota;
 use App\Services\SmsService;
+use App\Support\Tenant;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -39,9 +41,22 @@ class SmsController extends Controller
             'custom' => $data['numbers'],
         };
 
-        $count = $sms->send($numbers, $data['message'], $request->user()->id, $data['channel'] ?? null);
+        $balance = SmsQuota::balance(Tenant::school());
+        abort_if($balance['remaining'] === 0, 422, 'Your SMS limit is used up, so the message was not sent. Contact AAS School Manager to add more SMS.');
 
-        return response()->json(['message' => "{$count} SMS processed."]);
+        $count = $sms->send($numbers, $data['message'], $request->user()->id, $data['channel'] ?? null);
+        $msg = "Sent to {$count} number(s).";
+        if ($sms->blocked) {
+            $msg .= " {$sms->blocked} message(s) were not sent because your SMS limit is used up.";
+        }
+
+        return response()->json(['message' => $msg, 'sent' => $count, 'blocked' => $sms->blocked, 'balance' => SmsQuota::balance(Tenant::school()?->refresh())]);
+    }
+
+    /** GET /sms/balance */
+    public function balance(): JsonResponse
+    {
+        return response()->json(SmsQuota::balance(Tenant::school()?->refresh()));
     }
 
     /** GET /sms/logs?status=&search= */
