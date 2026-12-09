@@ -16,3 +16,7 @@ Route::get('/portal', fn () => redirect(url('portal/index.html')));
 
 // Admin panel: a static single-page app in public/admin.
 Route::get('/admin', fn () => redirect(url('admin/index.html')));
+
+// Privacy policy (needed for Google Play / App Store): /privacy on any domain
+Route::get('/privacy', fn () => response()->file(public_path('privacy.html')));
+Route::get('/privacy-policy', fn () => redirect('/privacy'));

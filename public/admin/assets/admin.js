@@ -277,6 +277,12 @@ const Lookups = {
         const classes = await this.classes();
         return classes.flatMap((c) => (c.sections || []).map((s) => ({ ...s, label: `${c.name} – ${s.name}`, class_name: c.name })));
     },
+    /** Sections with their student count (not cached: counts change), for pickers that should open on a class with students. */
+    async sectionsWithCounts() {
+        const [list, counted] = await Promise.all([this.sections(), API.get('/sections', { all: 1 }).then((r) => r.data).catch(() => [])]);
+        const n = new Map(counted.map((x) => [x.id, x.students_count || 0]));
+        return list.map((s) => ({ ...s, students_count: n.get(s.id) ?? s.students_count ?? 0, label: `${s.label} (${n.get(s.id) ?? 0})` }));
+    },
     sessions() { return this.get('sessions', async () => (await API.get('/academic-sessions', { all: 1 })).data); },
     guardians() { return this.get('guardians', async () => (await API.get('/guardians', { all: 1 })).data); },
     teachers() { return this.get('teachers', async () => (await API.get('/teachers', { all: 1 })).data); },
@@ -612,9 +618,16 @@ const Pages = {
             <div class="form-row">${field('Admission date', inp('admission_date', (s?.admission_date || fmt.today()).slice(0, 10), 'date'))}
                 ${field('Monthly discount', inp('monthly_discount', s?.monthly_discount ?? 0, 'number', 'min="0" step="1"'))}</div>
             ${s ? field('Status', sel('status', options(['active', 'left', 'graduated', 'suspended'].map((x) => ({ id: x, name: fmt.cap(x) })), { selected: s.status }))) : ''}
-            ${field('Address', `<textarea name="address" rows="2">${esc(s?.address || '')}</textarea>`)}`,
+            ${field('Address', `<textarea name="address" rows="2">${esc(s?.address || '')}</textarea>`)}
+            <label class="check"><input type="checkbox" name="create_login" ${s?.user_id ? 'checked' : ''}> ${s?.user_id ? 'Has student app / portal login (update below)' : 'Create a login for the student (mobile app & portal)'}</label>
+            <div id="stuLogin" class="${s?.user_id ? '' : 'hidden'}">
+                <div class="form-row">${field('Login email *', inp('login_email', s?.user?.email || '', 'email', 'autocomplete="off" placeholder="e.g. hamza.0001@yourschool.com"'))}
+                    ${field(s?.user_id ? 'New password (leave empty to keep)' : 'Password * (min 6)', inp('password', '', 'password', 'autocomplete="new-password"'))}</div>
+                <small class="muted">The email does not have to be real, it only has to be unique. Give the student this email, the password and your school code.</small>
+            </div>`,
             onSubmit: async (v, _f, close) => {
                 const body = clean(v);
+                if (!body.create_login) { delete body.login_email; delete body.password; }
                 const res = s ? await API.put('/students/' + s.id, body) : await API.post('/students', body);
                 close(); toast(res?.message || (s ? 'Student updated.' : 'Student added.'));
                 Lookups.reset('classes'); Router.resolve();
@@ -626,6 +639,7 @@ const Pages = {
         };
         $('[name=school_class_id]', form).onchange = fillSections;
         fillSections();
+        $('[name=create_login]', form).onchange = (e) => $('#stuLogin', form).classList.toggle('hidden', !e.target.checked);
     },
 
     /* ---------- Teachers ---------- */
@@ -2145,8 +2159,8 @@ function printWindow(title, css, body) {
 Object.assign(Pages, {
     async idCards(view, _p, q) {
         const kind = q.kind || 'students';
-        const sections = await Lookups.sections();
-        const sec = q.section || sections.find((s) => s.students_count)?.id || sections[0]?.id;
+        const sections = await Lookups.sectionsWithCounts();
+        const sec = q.section || sections.find((s) => s.students_count > 0)?.id || sections[0]?.id;
         view.innerHTML = `<div class="tabs"><button data-k="students" class="${kind === 'students' ? 'active' : ''}">Student ID cards</button><button data-k="staff" class="${kind === 'staff' ? 'active' : ''}">Staff ID cards</button></div>
         <div class="card mb"><div class="card-body"><div class="toolbar">
             ${kind === 'students' ? `<label class="field wide"><span>Class / section</span><select id="sec">${options(sections, { label: 'label', selected: sec })}</select></label>` : ''}
@@ -2183,13 +2197,13 @@ Object.assign(Pages, {
         const html = people.length ? `<div class="idgrid">${people.map(card).join('')}</div>` : '';
         const box = $('#cards', view);
         box.innerHTML = people.length ? `<div class="card"><style>${css}</style>${html}</div>` : `<div class="card">${emptyHtml('Nobody to show')}</div>`;
-        $('#print', view).onclick = () => printWindow(`ID cards · ${kind}`, css, `<div class="idgrid">${people.map(card).join('')}</div>`);
+        $('#print', view).onclick = () => (people.length ? printWindow(`ID cards · ${kind}`, css, `<div class="idgrid">${people.map(card).join('')}</div>`) : toast(kind === 'students' ? 'No students in this class. Choose another class / section.' : 'No active staff to print.', 'error'));
     },
 
     /* ----- certificates ----- */
     async certificates(view, _p, q) {
-        const sections = await Lookups.sections();
-        const sec = q.section || sections.find((s) => s.students_count)?.id || sections[0]?.id;
+        const sections = await Lookups.sectionsWithCounts();
+        const sec = q.section || sections.find((s) => s.students_count > 0)?.id || sections[0]?.id;
         const students = (await API.get('/students', { section_id: sec, all: 1 })).data;
         const curSession = (await Lookups.sessions()).find((x) => x.is_current)?.name || '';
         const TYPES = { leaving: 'School Leaving Certificate', character: 'Character Certificate', bonafide: 'Bonafide / Enrolment Certificate', appreciation: 'Certificate of Appreciation' };
