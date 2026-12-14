@@ -259,6 +259,7 @@ class StudentController extends CrudController
         $classes = SchoolClass::with('sections')->get()->keyBy(fn ($c) => strtolower(trim($c->name)));
         $rows = [];
         $errors = [];
+        $seenAdmission = [];
         $line = 1;
         while (($values = fgetcsv($handle)) !== false) {
             $line++;
@@ -268,21 +269,55 @@ class StudentController extends CrudController
             $row = array_combine($header, array_pad(array_slice($values, 0, count($header)), count($header), null));
             $row = array_map(fn ($v) => is_string($v) ? trim($v) : $v, $row);
             $row['gender'] = strtolower($row['gender'] ?? '');
+            // Excel changes dates (14/05/2016, 5/14/2016) and drops the leading 0 of phone numbers.
+            $dateErrors = [];
+            foreach (['date_of_birth', 'admission_date'] as $f) {
+                if (($row[$f] ?? '') !== '') {
+                    $d = self::csvDate($row[$f]);
+                    $d ? $row[$f] = $d : $dateErrors[] = str_replace('_', ' ', ucfirst($f))." '{$row[$f]}' is not a date. Use 2016-05-14 or 14/05/2016.";
+                }
+            }
+            if (preg_match('/^3\d{9}$/', (string) ($row['guardian_phone'] ?? ''))) {
+                $row['guardian_phone'] = '0'.$row['guardian_phone'];
+            }
 
             $v = Validator::make($row, [
-                'first_name' => 'required|string|max:255',
+                'first_name' => 'required|string|max:191',
+                'last_name' => 'nullable|string|max:191',
                 'gender' => 'required|in:male,female,other',
                 'class' => 'required|string',
                 'section' => 'required|string',
-                'date_of_birth' => 'nullable|date',
-                'admission_date' => 'nullable|date',
+                'date_of_birth' => 'nullable|date_format:Y-m-d',
+                'admission_date' => 'nullable|date_format:Y-m-d',
                 'admission_no' => ['nullable', 'string', 'max:30', Rule::unique('students')->where('school_id', \App\Support\Tenant::id())],
+                'roll_no' => 'nullable|string|max:20',
+                'b_form' => ['nullable', 'string', 'max:20', 'regex:/^[0-9-]+$/'],
+                'guardian_name' => 'nullable|string|max:191',
                 'guardian_phone' => 'nullable|string|max:30',
+                'guardian_cnic' => ['nullable', 'string', 'max:20', 'regex:/^[0-9-]+$/'],
+                'guardian_relation' => 'nullable|string|max:30',
+            ], [
+                'b_form.regex' => 'B-Form must be digits and dashes only, e.g. 35202-1234567-1. In Excel, format the column as Text.',
+                'guardian_cnic.regex' => 'Guardian CNIC must be digits and dashes only, e.g. 35202-1234567-1. In Excel, format the column as Text.',
+                'date_of_birth.date_format' => 'Date of birth is not a valid date.',
+                'admission_date.date_format' => 'Admission date is not a valid date.',
             ]);
             $class = $classes->get(strtolower($row['class'] ?? ''));
             $section = $class?->sections->first(fn ($s) => strtolower($s->name) === strtolower($row['section'] ?? ''));
 
-            $rowErrors = $v->errors()->all();
+            $rowErrors = $dateErrors ?: [];
+            foreach ($v->errors()->messages() as $field => $msgs) {
+                if (! ($dateErrors && in_array($field, ['date_of_birth', 'admission_date'], true))) {
+                    array_push($rowErrors, ...$msgs);
+                }
+            }
+            $adm = strtolower((string) ($row['admission_no'] ?? ''));
+            if ($adm !== '') {
+                if (isset($seenAdmission[$adm])) {
+                    $rowErrors[] = "Admission no '{$row['admission_no']}' is also on line {$seenAdmission[$adm]}.";
+                }
+                $seenAdmission[$adm] = $line;
+            }
             if (! $class) {
                 $rowErrors[] = "Class '{$row['class']}' not found.";
             } elseif (! $section) {
@@ -306,6 +341,7 @@ class StudentController extends CrudController
         }
 
         $sessionId = AcademicSession::current()?->id;
+        try {
         DB::transaction(function () use ($rows, $sessionId) {
             foreach ($rows as $row) {
                 $guardian = null;
@@ -339,8 +375,41 @@ class StudentController extends CrudController
                 StudentHistory::record($student, 'admitted', 'Imported from CSV');
             }
         });
+        } catch (\Illuminate\Database\QueryException $e) {
+            report($e);
+
+            // Nothing was saved (one transaction). Tell the school instead of "Server Error".
+            return response()->json([
+                'message' => 'Nothing was imported: one of the rows has data the system could not save (for example a duplicate or a value that is too long). Check the file and try again.',
+                'errors' => [],
+            ], 422);
+        }
 
         return response()->json(['message' => count($rows).' student(s) imported successfully.']);
+    }
+
+    /**
+     * A CSV date to Y-m-d. Accepts 2016-05-14, 14/05/2016, 14-05-2016, 14.05.2016 (day first, as used in Pakistan)
+     * and Excel's US style 5/14/2016 when the day can only be the second number. Null when it is not a date.
+     */
+    protected static function csvDate(string $value): ?string
+    {
+        $value = trim($value);
+        if (preg_match('/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/', $value, $m)) {
+            [$y, $mo, $d] = [(int) $m[1], (int) $m[2], (int) $m[3]];
+        } elseif (preg_match('/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2}|\d{4})$/', $value, $m)) {
+            [$d, $mo, $y] = [(int) $m[1], (int) $m[2], (int) $m[3]];
+            if ($mo > 12 && $d <= 12) {
+                [$d, $mo] = [$mo, $d];   // 5/14/2016 (month first)
+            }
+            if ($y < 100) {
+                $y += $y > (int) date('y') ? 1900 : 2000;
+            }
+        } else {
+            return null;
+        }
+
+        return checkdate($mo, $d, $y) ? sprintf('%04d-%02d-%02d', $y, $mo, $d) : null;
     }
 
     /** GET /students/import-template : sample CSV for bulk import. */
