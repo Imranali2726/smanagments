@@ -476,8 +476,9 @@ const Pages = {
                         if (!Auth.portalFor(r.user.role)) {
                             // Revoke the token we just received (it was never stored).
                             fetch(API.base + '/logout', { method: 'POST', headers: { Accept: 'application/json', Authorization: 'Bearer ' + r.token } }).catch(() => {});
-                            toast('This portal is for parents, students and teachers. Staff accounts use the admin panel.', 'error');
-                            setTimeout(() => location.reload(), 1800);
+                            const staff = ['admin', 'principal', 'accountant', 'librarian', 'receptionist'].includes(r.user.role);
+                            toast(staff ? 'Office staff sign in at the admin panel. Opening it now…' : 'This portal is for parents, students and teachers.', 'error');
+                            setTimeout(() => (staff ? location.assign('../admin/') : location.reload()), 1800);
                             return;
                         }
                         Auth.save(r.token, r.user);

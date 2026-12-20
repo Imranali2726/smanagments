@@ -13,7 +13,7 @@ class User extends Authenticatable
 
     use HasApiTokens, Notifiable;
 
-    public const ROLES = ['admin', 'teacher', 'student', 'parent', 'accountant', 'librarian', 'receptionist'];
+    public const ROLES = ['admin', 'principal', 'teacher', 'student', 'parent', 'accountant', 'librarian', 'receptionist'];
 
     /** Platform owner: manages schools, belongs to no school. */
     public const SUPER_ADMIN = 'super_admin';
@@ -62,6 +62,15 @@ class User extends Authenticatable
     public function guardian(): HasOne
     {
         return $this->hasOne(Guardian::class);
+    }
+
+    /** Staff who use the admin panel, each seeing only their own part of it. */
+    public const PANEL_ROLES = ['admin', 'principal', 'accountant', 'librarian', 'receptionist'];
+
+    /** School admin or principal: both run the school day to day (the principal cannot change settings or user accounts). */
+    public function isSchoolAdmin(): bool
+    {
+        return in_array($this->role, ['admin', 'principal'], true);
     }
 
     public function hasRole(string ...$roles): bool

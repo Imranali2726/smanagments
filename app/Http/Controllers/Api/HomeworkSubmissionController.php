@@ -53,7 +53,7 @@ class HomeworkSubmissionController extends Controller
         $user = $request->user();
         $allowed = ($user->role === 'student' && $student->user_id == $user->id)
             || ($user->role === 'parent' && $user->guardian && $student->guardian_id == $user->guardian->id)
-            || $user->role === 'admin';
+            || $user->isSchoolAdmin();
         abort_unless($allowed, 403);
         abort_unless($homework->section_id == $student->section_id, 404, 'Homework not found for this student.');
 

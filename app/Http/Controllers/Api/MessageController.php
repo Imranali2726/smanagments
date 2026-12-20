@@ -96,7 +96,7 @@ class MessageController extends Controller
 
     protected function contactsFor(User $user): Collection
     {
-        $admins = User::where('role', 'admin')->where('is_active', true)->get(['id', 'name', 'role']);
+        $admins = User::whereIn('role', ['admin', 'principal'])->where('is_active', true)->get(['id', 'name', 'role']);
 
         if (in_array($user->role, ['parent', 'student'], true)) {
             $students = $user->role === 'parent'
@@ -123,7 +123,7 @@ class MessageController extends Controller
                 ->with('guardian:id,user_id')->get()->pluck('guardian.user_id')->filter()->unique();
 
             $parents = User::whereIn('id', $guardianUserIds)->get(['id', 'name', 'role']);
-            $staff = User::whereIn('role', ['admin', 'teacher', 'accountant', 'librarian', 'receptionist'])
+            $staff = User::whereIn('role', ['admin', 'principal', 'teacher', 'accountant', 'librarian', 'receptionist'])
                 ->where('is_active', true)->where('id', '!=', $user->id)->get(['id', 'name', 'role']);
 
             return $staff->merge($parents)->unique('id');

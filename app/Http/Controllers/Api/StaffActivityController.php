@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
 /** School admin: staff tracking (activity log, online status and a staff performance report). */
 class StaffActivityController extends Controller
 {
-    public const STAFF_ROLES = ['admin', 'teacher', 'accountant', 'librarian', 'receptionist'];
+    public const STAFF_ROLES = ['admin', 'principal', 'teacher', 'accountant', 'librarian', 'receptionist'];
 
     private const ONLINE_SECONDS = 300;
 

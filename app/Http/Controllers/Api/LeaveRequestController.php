@@ -33,7 +33,7 @@ class LeaveRequestController extends Controller
             ->orderByDesc('from_date');
 
         // Non-admins only see their own requests (and teachers see their class-teacher sections' students).
-        if ($user->role !== 'admin') {
+        if (! $user->isSchoolAdmin()) {
             $query->where(function ($q) use ($user) {
                 $q->where('applied_by', $user->id);
                 if ($user->teacher) {
@@ -75,7 +75,7 @@ class LeaveRequestController extends Controller
             abort_unless($user->student, 403);
             $data['student_id'] = $user->student->id;
             $data['teacher_id'] = null;
-        } elseif ($user->role !== 'admin') {
+        } elseif (! $user->isSchoolAdmin()) {
             abort_unless($user->teacher, 403, 'No staff profile is linked to your account.');
             $data['teacher_id'] = $user->teacher->id;
             $data['student_id'] = null;
@@ -149,7 +149,7 @@ class LeaveRequestController extends Controller
     public function cancel(Request $request, int $id): JsonResponse
     {
         $leave = LeaveRequest::findOrFail($id);
-        abort_unless($leave->applied_by == $request->user()->id || $request->user()->role === 'admin', 403);
+        abort_unless($leave->applied_by == $request->user()->id || $request->user()->isSchoolAdmin(), 403);
         if ($leave->status !== 'pending') {
             throw ValidationException::withMessages(['status' => 'Only pending requests can be cancelled.']);
         }

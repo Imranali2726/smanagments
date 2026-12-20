@@ -288,6 +288,31 @@ const Lookups = {
     teachers() { return this.get('teachers', async () => (await API.get('/teachers', { all: 1 })).data); },
 };
 
+/* ---------------- roles ---------------- */
+/** Who may use this panel. Teachers, parents and students use the portal. */
+const PANEL_ROLES = ['admin', 'super_admin', 'owner', 'principal', 'accountant', 'librarian', 'receptionist'];
+const ROLE_LABEL = { admin: 'Admin', owner: 'Owner', principal: 'Principal', accountant: 'Accounts', librarian: 'Library', receptionist: 'Front office' };
+/**
+ * Pages each staff role sees (prefix match). null = everything.
+ * The server checks the same rules, so hiding a page here is only for a clean menu.
+ */
+const ROLE_PAGES = {
+    admin: null,
+    owner: null,
+    // Principal: runs the school, but school settings, website, user accounts and payment methods stay with the admin.
+    principal: { except: ['/settings', '/website', '/users', '/payment-methods'] },
+    accountant: { only: ['/', '/fees', '/online-payments', '/defaulters', '/fee-types', '/fee-structure', '/payroll', '/expenses', '/incomes',
+        '/store', '/stock', '/suppliers', '/assets', '/messages', '/security'] },
+    librarian: { only: ['/', '/books', '/library-issues', '/messages', '/security'] },
+    receptionist: { only: ['/', '/enquiries', '/visitors', '/calls', '/postal', '/complaints', '/messages', '/security'] },
+};
+const pageAllowed = (role, path) => {
+    const rule = ROLE_PAGES[role];
+    if (!rule) return true;
+    const hit = (list) => list.some((x) => path === x || (x !== '/' && path.startsWith(x + '/')));
+    return rule.only ? hit(rule.only) : !hit(rule.except);
+};
+
 /* ---------------- router ---------------- */
 const Router = {
     routes: [],
@@ -310,7 +335,7 @@ const Router = {
         if (!App.user) {
             try { App.user = (await API.get('/me')).user; } catch (e) { return; }
         }
-        if (!['admin', 'super_admin', 'owner'].includes(App.user.role)) return Pages.wrongRole();
+        if (!PANEL_ROLES.includes(App.user.role)) return Pages.wrongRole();
 
         const route = this.routes.find((r) => r.rx.test(path));
         if (!route) return this.navigate('/');
@@ -358,7 +383,7 @@ const Layout = {
         $('#app').innerHTML = `
         <div class="shell">
             <aside class="sidebar" id="sidebar">
-                <div class="brand-row">${brandLogo()}<span>${brandName()}<small>${esc(App.school.name || 'School')} · Admin</small></span></div>
+                <div class="brand-row">${brandLogo()}<span>${brandName()}<small>${esc(App.school.name || 'School')} · ${esc(ROLE_LABEL[u.role] || 'Admin')}</small></span></div>
                 <nav class="nav">${nav}</nav>
                 <div class="sidebar-foot">
                     <div class="user-chip"><div class="avatar">${esc(initials(u.name))}</div>
@@ -394,6 +419,7 @@ const Layout = {
         $$(`[data-count="${key}"]`).forEach((el) => { el.textContent = n > 99 ? '99+' : n; el.classList.toggle('hidden', !n); });
     },
     async refreshCounts() {
+        if (['librarian', 'receptionist'].includes(App.user?.role)) return;
         try {
             const d = await API.get('/dashboard');
             Layout.setCount('adm', d.pending?.admission_applications || 0);
@@ -467,8 +493,8 @@ const Pages = {
             </section>
             <section class="auth-form">
                 <div class="auth-card">
-                    <h2>Admin sign in</h2>
-                    <p class="sub">AAS School Manager · for school administrators.</p>
+                    <h2>Staff sign in</h2>
+                    <p class="sub">AAS School Manager · for the school admin, principal and office staff.</p>
                     <form class="form" id="loginForm" novalidate>
                         <label class="field"><span>Email</span><input name="email" type="email" autocomplete="username" required></label>
                         <label class="field"><span>Password</span><input name="password" type="password" autocomplete="current-password" required></label>
@@ -485,9 +511,9 @@ const Pages = {
                 try {
                     const res = await API.post('/login', { email: v.email.trim(), password: v.password, device_name: 'admin-panel' });
                     const done = (r) => {
-                        if (!['admin', 'super_admin', 'owner'].includes(r.user.role)) {
+                        if (!PANEL_ROLES.includes(r.user.role)) {
                             fetch(API.base + '/logout', { method: 'POST', headers: { Accept: 'application/json', Authorization: 'Bearer ' + r.token } }).catch(() => {});
-                            toast('This panel is for administrators. Parents and teachers use the portal.', 'error');
+                            toast('Teachers, parents and students sign in at the portal.', 'error');
                             setTimeout(() => location.reload(), 1800);
                             return;
                         }
@@ -501,9 +527,19 @@ const Pages = {
         };
     },
 
+    /** Home page for the librarian and the receptionist: their pages as tiles. */
+    async staffHome(view) {
+        const u = App.user;
+        const items = NAV.filter((n) => n[0] !== 'section' && n[0] !== '/' && n[0] !== '/security');
+        view.innerHTML = `<div class="card card-pad"><h2 style="margin:0">Assalam-o-Alaikum, ${esc(u.name)}</h2>
+            <p class="muted" style="margin:.3rem 0 0">${esc(App.school.name || '')} · ${esc(ROLE_LABEL[u.role] || fmt.cap(u.role))}</p></div>
+            <div class="grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:1rem;margin-top:1rem">
+            ${items.map((n) => `<a class="card card-pad" href="#${n[0]}" style="display:flex;align-items:center;gap:.8rem;text-decoration:none;color:inherit"><span style="display:grid;place-items:center;width:40px;height:40px;flex:none;border-radius:10px;background:#eef2ff;color:#4f46e5">${icon(n[2]).replace('<svg', '<svg width="20" height="20" style="width:20px;height:20px"')}</span><b>${esc(n[1])}</b></a>`).join('')}</div>`;
+    },
+
     wrongRole() {
         $('#app').innerHTML = `<div class="auth-form" style="min-height:100vh"><div class="auth-card card card-pad center">
-            ${emptyHtml('Admins only', 'This account is not an administrator. Please use the portal.', 'alert')}
+            ${emptyHtml('Please use the portal', 'Teachers, parents and students sign in at the portal.', 'alert')}
             <button class="btn" id="out">Log out</button></div></div>`;
         $('#out').onclick = Pages.logout;
     },
@@ -696,7 +732,7 @@ const Pages = {
             <label class="check"><input type="checkbox" name="create_login" ${hasLogin ? 'checked' : ''}> ${hasLogin ? 'Has portal login (update below)' : 'Create a portal login for this person'}</label>
             <div id="loginBox" class="${hasLogin ? '' : 'hidden'}">
                 <div class="form-row">${field('Login email', inp('login_email', t?.user?.email || t?.email))}
-                    ${field('Login role', sel('login_role', options(['teacher', 'accountant', 'librarian', 'receptionist'].map((r) => ({ id: r, name: fmt.cap(r) })), { selected: 'teacher' })))}</div>
+                    ${field('Login role', sel('login_role', options(['teacher', 'principal', 'accountant', 'librarian', 'receptionist'].map((r) => ({ id: r, name: fmt.cap(r) })), { selected: t?.user?.role || 'teacher' })))}</div>
                 ${field(hasLogin ? 'New password (leave empty to keep)' : 'Password (min 6)', inp('password', '', 'password', 'autocomplete="new-password"'))}
             </div>`,
             onSubmit: async (v, _f, close) => {
@@ -1289,13 +1325,13 @@ M.guardians = Crud.page({
 });
 M.users = Crud.page({
     endpoint: '/users', title: 'User accounts', singular: 'user', search: 'Name, email, phone', icon: 'user', reset: ['users'],
-    filters: [{ name: 'role', label: 'Role', options: ['admin', 'teacher', 'student', 'parent', 'accountant', 'librarian', 'receptionist'] }],
+    filters: [{ name: 'role', label: 'Role', options: ['admin', 'principal', 'teacher', 'student', 'parent', 'accountant', 'librarian', 'receptionist'] }],
     columns: [{ label: 'Name', render: (r) => `<b>${esc(r.name)}</b>` }, { label: 'Email', key: 'email' }, { label: 'Role', render: (r) => badge('', fmt.cap(r.role)) }, { label: 'Active', render: (r) => yesNo(r.is_active) }, { label: '2FA', render: (r) => (r.two_factor_confirmed_at ? badge('active', 'On') : '<small class="muted">Off</small>') }, { label: 'Last login', cls: 'nowrap', render: (r) => fmt.relative(r.last_login_at) || '—' }],
     actions: [{ label: 'Turn off 2FA', text: true, show: (r) => !!r.two_factor_confirmed_at, run: async (r) => {
         if (!(await confirmBox(`Turn off two-factor login for ${r.name}? Use this when they lost their phone. They can sign in with the password and set it up again.`, { okText: 'Turn off', danger: true }))) return;
         try { toast((await API.post(`/users/${r.id}/reset-two-factor`)).message); Router.resolve(); } catch (e) { toast(e.message, 'error'); }
     } }],
-    fields: (r) => [{ row: [{ name: 'name', label: 'Name', required: true }, { name: 'phone', label: 'Phone' }] }, { row: [{ name: 'email', label: 'Email', type: 'email', required: true }, { name: 'role', label: 'Role', type: 'select', required: true, options: ['admin', 'teacher', 'student', 'parent', 'accountant', 'librarian', 'receptionist'] }] },
+    fields: (r) => [{ row: [{ name: 'name', label: 'Name', required: true }, { name: 'phone', label: 'Phone' }] }, { row: [{ name: 'email', label: 'Email', type: 'email', required: true }, { name: 'role', label: 'Role', type: 'select', required: true, options: ['admin', 'principal', 'teacher', 'student', 'parent', 'accountant', 'librarian', 'receptionist'] }] },
         { name: 'password', label: r ? 'New password (leave empty to keep)' : 'Password (min 6)', type: 'password', required: !r }, { name: 'is_active', label: 'Active (can log in)', type: 'checkbox', value: true }],
     beforeSave: (b) => { if (!b.password) delete b.password; return b; },
 });
@@ -2428,6 +2464,18 @@ App.loadSchool = async function () {
         for (let i = NAV.length - 1; i >= 0; i--) if (off.has(NAV[i][0])) NAV.splice(i, 1);
         Router.routes = Router.routes.filter((r) => !off.has(r.pattern));
     }
+    const role = App.user.role;
+    if (ROLE_PAGES[role]) {
+        for (let i = NAV.length - 1; i >= 0; i--) if (NAV[i][0] !== 'section' && !pageAllowed(role, NAV[i][0])) NAV.splice(i, 1);
+        Router.routes = Router.routes.filter((r) => pageAllowed(role, r.pattern));
+        if (['librarian', 'receptionist'].includes(role)) {
+            Router.routes = Router.routes.filter((r) => r.pattern !== '/');
+            Router.add('/', 'Home', Pages.staffHome);
+            NAV[0] = ['/', 'Home', 'grid'];
+        }
+    }
+    // A section header with nothing under it (modules off, or not this role's pages) is removed.
+    for (let i = NAV.length - 1; i >= 0; i--) if (NAV[i][0] === 'section' && (!NAV[i + 1] || NAV[i + 1][0] === 'section')) NAV.splice(i, 1);
     App.schoolLoaded = true;
 };
 

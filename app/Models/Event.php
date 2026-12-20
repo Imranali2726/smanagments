@@ -25,7 +25,7 @@ class Event extends Model
     /** Events the given user may see. */
     public function scopeVisibleTo(Builder $query, User $user): Builder
     {
-        if ($user->role === 'admin') {
+        if ($user->isSchoolAdmin()) {
             return $query;
         }
 

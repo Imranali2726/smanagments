@@ -70,7 +70,8 @@ use Illuminate\Support\Facades\Route;
 | School Management System API  (all routes are prefixed with /api)
 |--------------------------------------------------------------------------
 | Roles: admin, teacher, student, parent, accountant, librarian, receptionist
-| "role:x,y" allows those roles; admin is always allowed.
+| "role:x,y" allows those roles; admin is always allowed, and so is the principal
+| unless the route also lists "!principal".
 */
 
 // Numeric IDs only, so /students/bulk or /students/import-template never hit /students/{student}.
@@ -162,13 +163,8 @@ Route::middleware(['auth:sanctum', 'tenant.user'])->group(function () {
     Route::post('/leave-requests/{id}/cancel', [LeaveRequestController::class, 'cancel']);
     Route::get('/leave-types', [LeaveTypeController::class, 'index']);
 
-    // ---------- Admin only ----------
-    Route::middleware('role:admin')->group(function () {
-        // Staff tracking
-        Route::get('/staff-activity/logs', [StaffActivityController::class, 'logs']);
-        Route::get('/staff-activity/users', [StaffActivityController::class, 'users']);
-        Route::get('/staff-activity/performance', [StaffActivityController::class, 'performance']);
-
+    // ---------- School admin only (not the principal) ----------
+    Route::middleware('role:admin,!principal')->group(function () {
         Route::put('/settings', [SettingController::class, 'update']);
         Route::post('/settings', [SettingController::class, 'update']); // for multipart (logo upload)
         Route::post('/users/{user}/reset-two-factor', [TwoFactorController::class, 'resetForUser']);
@@ -177,6 +173,17 @@ Route::middleware(['auth:sanctum', 'tenant.user'])->group(function () {
         Route::post('/website/image', [WebsiteController::class, 'upload']);
 
         Route::apiResource('users', UserController::class);
+        Route::apiResource('payment-methods', PaymentMethodController::class);
+        Route::delete('/fee-payments/{payment}', [FeeController::class, 'deletePayment']);
+    });
+
+    // ---------- Admin & principal ----------
+    Route::middleware('role:admin')->group(function () {
+        // Staff tracking
+        Route::get('/staff-activity/logs', [StaffActivityController::class, 'logs']);
+        Route::get('/staff-activity/users', [StaffActivityController::class, 'users']);
+        Route::get('/staff-activity/performance', [StaffActivityController::class, 'performance']);
+
         Route::apiResource('academic-sessions', AcademicSessionController::class);
         Route::apiResource('classes', SchoolClassController::class)->except(['index', 'show']);
         Route::apiResource('sections', SectionController::class)->except(['index', 'show']);
@@ -208,7 +215,6 @@ Route::middleware(['auth:sanctum', 'tenant.user'])->group(function () {
         Route::post('/leave-requests/{id}/approve', [LeaveRequestController::class, 'approve']);
         Route::post('/leave-requests/{id}/reject', [LeaveRequestController::class, 'reject']);
 
-        Route::apiResource('payment-methods', PaymentMethodController::class);
         Route::apiResource('vehicles', VehicleController::class);
 
         // Hostel
@@ -231,7 +237,6 @@ Route::middleware(['auth:sanctum', 'tenant.user'])->group(function () {
         Route::post('/staff-attendance', [AttendanceController::class, 'staffStore']);
         Route::get('/staff-attendance/report', [AttendanceController::class, 'staffReport']);
 
-        Route::delete('/fee-payments/{payment}', [FeeController::class, 'deletePayment']);
 
         Route::post('/sms/send', [SmsController::class, 'send']);
         Route::get('/sms/logs', [SmsController::class, 'logs']);
@@ -241,7 +246,7 @@ Route::middleware(['auth:sanctum', 'tenant.user'])->group(function () {
     });
 
     // ---------- Staff (read access to master data) ----------
-    Route::middleware('role:teacher,accountant,librarian')->group(function () {
+    Route::middleware('role:teacher,accountant,librarian,receptionist')->group(function () {
         Route::apiResource('classes', SchoolClassController::class)->only(['index', 'show']);
         Route::apiResource('sections', SectionController::class)->only(['index', 'show']);
         Route::apiResource('subjects', SubjectController::class)->only(['index', 'show']);

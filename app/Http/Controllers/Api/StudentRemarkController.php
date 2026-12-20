@@ -28,7 +28,7 @@ class StudentRemarkController extends CrudController
     protected function baseQuery(Request $request): Builder
     {
         $query = StudentRemark::query();
-        if ($request->user()->role !== 'admin') {
+        if (! $request->user()->isSchoolAdmin()) {
             $query->where('created_by', $request->user()->id);
         }
         if ($request->filled('section_id')) {

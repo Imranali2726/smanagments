@@ -28,7 +28,7 @@ class Notice extends Model
             ->whereDate('publish_date', '<=', today())
             ->where(fn ($q) => $q->whereNull('expiry_date')->orWhereDate('expiry_date', '>=', today()));
 
-        if ($user->role === 'admin') {
+        if ($user->isSchoolAdmin()) {
             return $query;
         }
 

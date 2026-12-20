@@ -93,7 +93,7 @@ class PortalController extends Controller
     public function result(Request $request, Student $student, Exam $exam, ResultService $results)
     {
         $this->authorizeStudent($request, $student);
-        abort_unless($exam->is_published || $request->user()->role === 'admin', 403, 'Result has not been published yet.');
+        abort_unless($exam->is_published || $request->user()->isSchoolAdmin(), 403, 'Result has not been published yet.');
 
         return ResultController::renderReportCard($results, $exam->load('academicSession'), $student, $request->boolean('pdf'));
     }

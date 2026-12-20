@@ -50,7 +50,7 @@ class TeacherController extends CrudController
             'status' => 'nullable|in:active,inactive',
             'photo' => 'nullable|image|max:2048',
             // Non-teaching staff can log in as accountant, librarian or receptionist.
-            'login_role' => 'nullable|in:teacher,accountant,librarian,receptionist',
+            'login_role' => 'nullable|in:teacher,principal,accountant,librarian,receptionist',
         ], $this->loginRules($userId));
     }
 
