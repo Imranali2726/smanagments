@@ -25,18 +25,8 @@ class FeeController extends Controller
     /** GET /fee-invoices?status=&month=&student_id=&school_class_id=&section_id=&search=&export=csv */
     public function index(Request $request)
     {
-        $query = FeeInvoice::with('student:id,first_name,last_name,admission_no,school_class_id,section_id', 'student.schoolClass:id,name', 'student.section:id,name')
-            ->when($request->query('status'), fn ($q, $v) => $v === 'outstanding' ? $q->outstanding() : $q->where('status', $v))
-            ->when($request->query('month'), fn ($q, $v) => $q->where('month', $v))
-            ->when($request->query('student_id'), fn ($q, $v) => $q->where('student_id', $v))
-            ->when($request->query('school_class_id'), fn ($q, $v) => $q->whereHas('student', fn ($s) => $s->inClass($v)))
-            ->when($request->query('section_id'), fn ($q, $v) => $q->whereHas('student', fn ($s) => $s->inSection($v)))
-            ->when($request->query('search'), function ($q, $v) {
-                $q->where(fn ($w) => $w->where('invoice_no', 'like', "%{$v}%")
-                    ->orWhereHas('student', fn ($s) => $s->where('first_name', 'like', "%{$v}%")
-                        ->orWhere('last_name', 'like', "%{$v}%")->orWhere('admission_no', 'like', "%{$v}%")));
-            })
-            ->orderByDesc('month')->orderByDesc('id');
+        $query = $this->filtered($request->query())
+            ->with('student:id,first_name,last_name,admission_no,school_class_id,section_id', 'student.schoolClass:id,name', 'student.section:id,name');
 
         if ($request->query('export') === 'csv') {
             return CsvExport::download($query->get(), 'fee-invoices-'.($request->query('month') ?? 'all'));
@@ -47,6 +37,23 @@ class FeeController extends Controller
         }
 
         return response()->json($query->paginate(min((int) $request->query('per_page', 20), 200)));
+    }
+
+    /** Invoices filtered like the Fee Invoices list (status, month, student, class, section, search), newest first. */
+    protected function filtered(array $f)
+    {
+        return FeeInvoice::query()
+            ->when($f['status'] ?? null, fn ($q, $v) => $v === 'outstanding' ? $q->outstanding() : $q->where('status', $v))
+            ->when($f['month'] ?? null, fn ($q, $v) => $q->where('month', $v))
+            ->when($f['student_id'] ?? null, fn ($q, $v) => $q->where('student_id', $v))
+            ->when($f['school_class_id'] ?? null, fn ($q, $v) => $q->whereHas('student', fn ($s) => $s->inClass($v)))
+            ->when($f['section_id'] ?? null, fn ($q, $v) => $q->whereHas('student', fn ($s) => $s->inSection($v)))
+            ->when($f['search'] ?? null, function ($q, $v) {
+                $q->where(fn ($w) => $w->where('invoice_no', 'like', "%{$v}%")
+                    ->orWhereHas('student', fn ($s) => $s->where('first_name', 'like', "%{$v}%")
+                        ->orWhere('last_name', 'like', "%{$v}%")->orWhere('admission_no', 'like', "%{$v}%")));
+            })
+            ->orderByDesc('month')->orderByDesc('id');
     }
 
     public function show(FeeInvoice $invoice): JsonResponse
@@ -236,6 +243,44 @@ class FeeController extends Controller
             'previousDue' => $previousDue,
             'settings' => Setting::all_values(),
         ])->setPaper('a4', 'landscape')->download("fee-voucher-{$invoice->invoice_no}.pdf");
+    }
+
+    /**
+     * POST /fee-invoices/vouchers  { ids: [1,2,3] }  or  { filter: { month, school_class_id, status, search } }
+     * Many vouchers in one PDF, one voucher (3 copies) per page, in the order of the list on screen.
+     */
+    public function vouchers(Request $request)
+    {
+        $data = $request->validate([
+            'ids' => 'required_without:filter|array|min:1|max:300',
+            'ids.*' => 'integer',
+            'filter' => 'required_without:ids|array',      // every invoice matching the list's filters
+        ]);
+        if (empty($data['ids'])) {
+            $f = array_intersect_key($data['filter'], array_flip(['status', 'month', 'student_id', 'school_class_id', 'section_id', 'search']));
+            $q = $this->filtered($f)->where('status', '!=', 'cancelled');
+            abort_if($q->count() > 300, 422, 'Too many invoices ('.$q->count().'). Choose a month or class first, so at most 300 vouchers are made at once.');
+            $data['ids'] = $q->pluck('id')->all();
+        }
+        $ids = array_map('intval', $data['ids']);
+
+        $invoices = FeeInvoice::with('student.schoolClass', 'student.section', 'student.guardian', 'items')
+            ->whereIn('id', $ids)->get()->sortBy(fn ($i) => array_search($i->id, $ids))->values();
+        abort_if($invoices->isEmpty(), 404, 'No invoices found.');
+
+        // Previous arrears for all the students at once.
+        $outstanding = FeeInvoice::outstanding()->whereIn('student_id', $invoices->pluck('student_id')->unique())->get();
+        $vouchers = $invoices->map(fn ($invoice) => [
+            'invoice' => $invoice,
+            'previousDue' => $outstanding->where('student_id', $invoice->student_id)
+                ->filter(fn ($o) => $o->id !== $invoice->id && $o->month < $invoice->month)->sum('balance'),
+        ]);
+
+        @set_time_limit(180);
+        $name = $invoices->count() === 1 ? "fee-voucher-{$invoices[0]->invoice_no}.pdf" : 'fee-vouchers-'.$invoices->count().'.pdf';
+
+        return Pdf::loadView('pdf.vouchers', ['vouchers' => $vouchers, 'settings' => Setting::all_values()])
+            ->setPaper('a4', 'landscape')->download($name);
     }
 
     /** POST /fee-invoices/apply-late-fines */

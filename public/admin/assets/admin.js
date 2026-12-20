@@ -237,8 +237,8 @@ const API = {
     del(path) { return this.request('DELETE', path); },
 
     /** Downloads a protected file (PDF/CSV) with the auth header. */
-    async download(path, params, fallbackName = 'download') {
-        const res = await this.request('GET', path, { params, raw: true });
+    async download(path, params, fallbackName = 'download', method = 'GET', body) {
+        const res = await this.request(method, path, method === 'GET' ? { params, raw: true } : { body, raw: true });
         const blob = await res.blob();
         const cd = res.headers.get('Content-Disposition') || '';
         const m = cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
@@ -853,8 +853,17 @@ const Pages = {
         const res = await API.get('/fee-invoices', { page, per_page: 20, search: q.search, month: q.month, school_class_id: q.class, status: q.status });
         const list = $('#list', view);
         if (!res.data.length) { list.innerHTML = emptyHtml('No invoices found', 'Invoices are generated monthly by the accountant (or via the API).', 'wallet'); return; }
-        list.innerHTML = `<div class="table-wrap"><table class="table"><thead><tr><th>Invoice</th><th>Student</th><th>Month</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Balance</th><th>Status</th><th></th></tr></thead><tbody>
-        ${res.data.map((i) => `<tr><td class="nowrap"><b>${esc(i.invoice_no)}</b><br><small>Due ${fmt.date(i.due_date)}</small></td>
+
+        // Selection for bulk voucher download. It survives paging, and is cleared when the filter changes.
+        const filter = { search: q.search || '', month: q.month || '', school_class_id: q.class || '', status: q.status || '' };
+        const fkey = JSON.stringify(filter);
+        if (!Pages._feeSel || Pages._feeSel.key !== fkey) Pages._feeSel = { key: fkey, ids: new Set(), all: false };
+        const sel = Pages._feeSel;
+        const total = res.total ?? res.data.length;
+
+        list.innerHTML = `<div class="bulkbar" id="bulkBar" style="display:none;align-items:center;gap:.6rem;flex-wrap:wrap;padding:.7rem 1rem;background:#eef2ff;border-bottom:1px solid #dcdffd"></div>
+        <div class="table-wrap"><table class="table"><thead><tr><th style="width:36px"><input type="checkbox" id="selPage" title="Select all on this page" aria-label="Select all on this page"></th><th>Invoice</th><th>Student</th><th>Month</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Balance</th><th>Status</th><th></th></tr></thead><tbody>
+        ${res.data.map((i) => `<tr><td><input type="checkbox" data-sel="${i.id}" aria-label="Select ${esc(i.invoice_no)}" ${i.status === 'cancelled' ? 'disabled' : ''}></td><td class="nowrap"><b>${esc(i.invoice_no)}</b><br><small>Due ${fmt.date(i.due_date)}</small></td>
             <td>${esc(i.student?.full_name || '—')}<br><small>${esc(i.student?.school_class?.name || '')} – ${esc(i.student?.section?.name || '')}</small></td>
             <td class="nowrap">${fmt.month(i.month)}</td>
             <td class="num">${fmt.money(i.total)}</td><td class="num">${fmt.money(i.paid)}</td><td class="num"><b>${fmt.money(i.balance)}</b></td>
@@ -863,6 +872,46 @@ const Pages = {
                 <button class="btn ghost sm" data-inv="${i.id}" title="Details, payments & receipts">${icon('file')}</button><button class="btn ghost sm" data-vou="${i.id}" title="Download voucher (PDF)">${icon('download')}</button></td></tr>`).join('')}
         </tbody></table></div>${pagerHtml(res)}`;
         bindPager(list, (n) => go('/fees', { ...q, page: n }));
+
+        const pageBoxes = $$('[data-sel]', list).filter((c) => !c.disabled);
+        const bar = $('#bulkBar', list);
+        const paint = () => {
+            pageBoxes.forEach((c) => (c.checked = sel.all || sel.ids.has(+c.dataset.sel)));
+            const onPage = pageBoxes.filter((c) => c.checked).length;
+            const head = $('#selPage', list);
+            head.checked = pageBoxes.length > 0 && onPage === pageBoxes.length;
+            head.indeterminate = onPage > 0 && onPage < pageBoxes.length;
+            const count = sel.all ? total : sel.ids.size;
+            if (!count) { bar.style.display = 'none'; return; }
+            bar.style.display = 'flex';
+            bar.innerHTML = `<b>${count} invoice${count === 1 ? '' : 's'} selected</b>
+                <button class="btn sm" type="button" id="bulkVou">${icon('download')} Download vouchers (PDF)</button>
+                ${!sel.all && head.checked && total > pageBoxes.length ? `<button class="btn ghost sm" type="button" id="selAll">Select all ${total} invoices${q.month || q.class || q.status || q.search ? ' in this filter' : ''}</button>` : ''}
+                <button class="btn ghost sm" type="button" id="selClear">Clear</button>
+                <small class="muted" style="margin-left:auto">One page per voucher (bank, school & student copy). Up to 300 at once.</small>`;
+            $('#selClear', bar).onclick = () => { sel.ids.clear(); sel.all = false; paint(); };
+            const all = $('#selAll', bar);
+            if (all) all.onclick = () => { sel.all = true; paint(); };
+            $('#bulkVou', bar).onclick = (e) => busy(e.currentTarget, () => {
+                const body = sel.all ? { filter } : { ids: [...sel.ids] };
+                const name = `fee-vouchers${q.month ? '-' + q.month : ''}.pdf`;
+                return API.download('/fee-invoices/vouchers', null, name, 'POST', body)
+                    .then(() => toast(`${count} voucher${count === 1 ? '' : 's'} downloaded.`))
+                    .catch((err) => toast(err.message, 'error'));
+            });
+        };
+        pageBoxes.forEach((c) => (c.onchange = () => {
+            if (sel.all) { sel.all = false; sel.ids = new Set(); res.data.forEach((i) => i.status !== 'cancelled' && sel.ids.add(i.id)); }
+            c.checked ? sel.ids.add(+c.dataset.sel) : sel.ids.delete(+c.dataset.sel);
+            paint();
+        }));
+        $('#selPage', list).onchange = (e) => {
+            if (sel.all && !e.target.checked) { sel.all = false; sel.ids.clear(); }
+            pageBoxes.forEach((c) => (e.target.checked ? sel.ids.add(+c.dataset.sel) : sel.ids.delete(+c.dataset.sel)));
+            paint();
+        };
+        paint();
+
         $$('[data-vou]', list).forEach((b) => (b.onclick = () => busy(b, () => API.download(`/fee-invoices/${b.dataset.vou}/voucher`, null, 'voucher.pdf').catch((err) => toast(err.message, 'error')))));
         $$('[data-inv]', list).forEach((b) => (b.onclick = () => busy(b, () => Pages.invoiceDetails(b.dataset.inv).catch((err) => toast(err.message, 'error')))));
         $$('[data-pay]', list).forEach((b) => (b.onclick = () => {

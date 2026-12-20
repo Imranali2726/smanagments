@@ -311,6 +311,7 @@ Route::middleware(['auth:sanctum', 'tenant.user'])->group(function () {
         Route::post('/fee-invoices', [FeeController::class, 'store']);
         Route::post('/fee-invoices/generate', [FeeController::class, 'generate']);
         Route::post('/fee-invoices/apply-late-fines', [FeeController::class, 'applyLateFines']);
+        Route::post('/fee-invoices/vouchers', [FeeController::class, 'vouchers']);
         Route::get('/fee-invoices/{invoice}', [FeeController::class, 'show']);
         Route::put('/fee-invoices/{invoice}', [FeeController::class, 'update']);
         Route::post('/fee-invoices/{invoice}/cancel', [FeeController::class, 'cancel']);
