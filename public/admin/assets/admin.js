@@ -656,6 +656,13 @@ const Pages = {
                 ${field('Monthly discount', inp('monthly_discount', s?.monthly_discount ?? 0, 'number', 'min="0" step="1"'))}</div>
             ${s ? field('Status', sel('status', options(['active', 'left', 'graduated', 'suspended'].map((x) => ({ id: x, name: fmt.cap(x) })), { selected: s.status }))) : ''}
             ${field('Address', `<textarea name="address" rows="2">${esc(s?.address || '')}</textarea>`)}
+            <details class="prev-school" ${s?.previous_school || s?.previous_class || s?.slc_no ? 'open' : ''}>
+                <summary>Previous school <small class="muted">(optional — if the student came from another school)</small></summary>
+                <div class="form-row">${field('School name', inp('previous_school', s?.previous_school, 'text', 'maxlength="255" placeholder="e.g. City Grammar School"'))}${field('City', inp('previous_school_city', s?.previous_school_city, 'text', 'maxlength="100"'))}</div>
+                <div class="form-row">${field('Last class studied', inp('previous_class', s?.previous_class, 'text', 'maxlength="50" placeholder="e.g. Class 4"'))}${field('Last result', inp('previous_result', s?.previous_result, 'text', 'maxlength="50" placeholder="e.g. 78% / A grade"'))}</div>
+                <div class="form-row">${field('Leaving certificate (SLC) no.', inp('slc_no', s?.slc_no, 'text', 'maxlength="50"'))}${field('Date left', inp('previous_leaving_date', s?.previous_leaving_date?.slice(0, 10), 'date', `max="${fmt.today()}"`))}</div>
+                ${field('Reason for leaving', inp('previous_leaving_reason', s?.previous_leaving_reason, 'text', 'maxlength="255" placeholder="e.g. family moved to Lahore"'))}
+            </details>
             <label class="check"><input type="checkbox" name="create_login" ${s?.user_id ? 'checked' : ''}> ${s?.user_id ? 'Has student app / portal login (update below)' : 'Create a login for the student (mobile app & portal)'}</label>
             <div id="stuLogin" class="${s?.user_id ? '' : 'hidden'}">
                 <div class="form-row">${field('Login email *', inp('login_email', s?.user?.email || '', 'email', 'autocomplete="off" placeholder="e.g. hamza.0001@yourschool.com"'))}
@@ -2045,7 +2052,10 @@ Object.assign(Pages, {
                 ${row('Gender', fmt.cap(s.gender))}${row('Date of birth', fmt.date(s.date_of_birth))}${row('B-Form', esc(s.b_form || '—'))}${row('Admission date', fmt.date(s.admission_date))}
                 ${row('Guardian', `${esc(s.guardian?.name || '—')} <small>${esc(s.guardian?.relation || '')}</small><br><small>${esc(s.guardian?.phone || '')}</small>`)}
                 ${row('Transport', esc(s.transport_route ? `${s.transport_route.name} (${fmt.money(s.transport_route.fare)})` : 'None'))}${row('Monthly discount', fmt.money(s.monthly_discount))}${row('Address', esc(s.address || '—'))}
-                ${row('Portal login', esc(s.user?.email || 'None'))}</tbody></table></div>
+                ${row('Portal login', esc(s.user?.email || 'None'))}
+                ${s.previous_school || s.previous_class || s.slc_no ? row('Previous school', `${esc(s.previous_school || '—')}${s.previous_school_city ? ', ' + esc(s.previous_school_city) : ''}
+                    <br><small>${[s.previous_class && 'Class: ' + esc(s.previous_class), s.previous_result && 'Result: ' + esc(s.previous_result), s.slc_no && 'SLC no. ' + esc(s.slc_no), s.previous_leaving_date && 'Left ' + fmt.date(s.previous_leaving_date)].filter(Boolean).join(' · ')}</small>
+                    ${s.previous_leaving_reason ? `<br><small>Reason: ${esc(s.previous_leaving_reason)}</small>` : ''}`) : ''}</tbody></table></div>
             <div class="card"><div class="card-head"><h2>History</h2></div>${(hist.data || []).length ? `<ul class="list">${hist.data.map((h) => `<li><div class="title">${esc(fmt.cap(h.event))}</div><div>${esc(h.description || '')}</div><small>${fmt.date(h.created_at)} · ${esc(h.school_class?.name || '')} ${esc(h.section?.name || '')} · ${esc(h.academic_session?.name || '')}${h.changer ? ' · by ' + esc(h.changer.name) : ''}</small></li>`).join('')}</ul>` : emptyHtml('No history yet')}</div></div>`,
             foot: `<a class="btn secondary" href="#/fees?search=${encodeURIComponent(s.admission_no || '')}" data-close>${icon('wallet')} Fee invoices</a><button class="btn" id="editStu">${icon('edit')} Edit</button>`,
         });

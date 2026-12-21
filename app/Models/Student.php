@@ -34,6 +34,7 @@ class Student extends Model
         return [
             'date_of_birth' => 'date:Y-m-d',
             'admission_date' => 'date:Y-m-d',
+            'previous_leaving_date' => 'date:Y-m-d',
             'monthly_discount' => 'decimal:2',
         ];
     }

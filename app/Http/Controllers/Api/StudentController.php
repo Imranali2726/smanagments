@@ -71,6 +71,12 @@ class StudentController extends CrudController
             'address' => 'nullable|string|max:1000',
             'photo' => 'nullable|image|max:2048',
             'previous_school' => 'nullable|string|max:255',
+            'previous_school_city' => 'nullable|string|max:100',
+            'previous_class' => 'nullable|string|max:50',
+            'previous_result' => 'nullable|string|max:50',
+            'slc_no' => 'nullable|string|max:50',
+            'previous_leaving_date' => 'nullable|date|before_or_equal:today',
+            'previous_leaving_reason' => 'nullable|string|max:255',
             'admission_date' => 'nullable|date',
             'school_class_id' => 'required|exists:school_classes,id',
             'section_id' => 'required|exists:sections,id',
@@ -241,7 +247,8 @@ class StudentController extends CrudController
     /**
      * POST /students/import (multipart, field "file" = CSV)
      * Columns (header row, any order): first_name, last_name, gender, date_of_birth, b_form, class, section,
-     * roll_no, admission_no, admission_date, guardian_name, guardian_phone, guardian_cnic, guardian_relation, address
+     * roll_no, admission_no, admission_date, guardian_name, guardian_phone, guardian_cnic, guardian_relation, address,
+     * and optionally previous_school, previous_class, slc_no
      * "class" is the class name (e.g. "Class 5"); "section" the section name (e.g. "A").
      * Send dry_run=1 to validate without saving.
      */
@@ -296,6 +303,9 @@ class StudentController extends CrudController
                 'guardian_phone' => 'nullable|string|max:30',
                 'guardian_cnic' => ['nullable', 'string', 'max:20', 'regex:/^[0-9-]+$/'],
                 'guardian_relation' => 'nullable|string|max:30',
+                'previous_school' => 'nullable|string|max:255',
+                'previous_class' => 'nullable|string|max:50',
+                'slc_no' => 'nullable|string|max:50',
             ], [
                 'b_form.regex' => 'B-Form must be digits and dashes only, e.g. 35202-1234567-1. In Excel, format the column as Text.',
                 'guardian_cnic.regex' => 'Guardian CNIC must be digits and dashes only, e.g. 35202-1234567-1. In Excel, format the column as Text.',
@@ -371,6 +381,9 @@ class StudentController extends CrudController
                     'section_id' => $row['_section_id'],
                     'academic_session_id' => $sessionId,
                     'guardian_id' => $guardian?->id,
+                    'previous_school' => ($row['previous_school'] ?? null) ?: null,
+                    'previous_class' => ($row['previous_class'] ?? null) ?: null,
+                    'slc_no' => ($row['slc_no'] ?? null) ?: null,
                 ]);
                 StudentHistory::record($student, 'admitted', 'Imported from CSV');
             }
@@ -416,8 +429,10 @@ class StudentController extends CrudController
     public function importTemplate()
     {
         $columns = ['first_name', 'last_name', 'gender', 'date_of_birth', 'b_form', 'class', 'section', 'roll_no',
-            'admission_no', 'admission_date', 'guardian_name', 'guardian_phone', 'guardian_cnic', 'guardian_relation', 'address'];
-        $sample = ['Ali', 'Khan', 'male', '2016-05-14', '35202-1234567-1', 'Class 3', 'A', '1', '', '', 'Imran Khan', '03001234567', '35202-7654321-1', 'Father', 'Lahore'];
+            'admission_no', 'admission_date', 'guardian_name', 'guardian_phone', 'guardian_cnic', 'guardian_relation', 'address',
+            'previous_school', 'previous_class', 'slc_no'];
+        $sample = ['Ali', 'Khan', 'male', '2016-05-14', '35202-1234567-1', 'Class 3', 'A', '1', '', '', 'Imran Khan', '03001234567', '35202-7654321-1', 'Father', 'Lahore',
+            'City Grammar School', 'Class 2', ''];
 
         return response()->streamDownload(function () use ($columns, $sample) {
             $out = fopen('php://output', 'w');

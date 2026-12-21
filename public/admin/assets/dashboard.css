@@ -100,3 +100,8 @@ a.dz-kpi:hover { box-shadow: var(--shadow-lg); transform: translateY(-1px); }
 .dz-date b { display: block; font-size: 1rem; } .dz-date span { font-size: .62rem; text-transform: uppercase; font-weight: 700; }
 .dz-ring text { font-family: var(--font); }
 .dz-kpi .row > svg { max-width: 48%; height: auto; }
+
+/* student form: previous school (optional) */
+details.prev-school { border: 1px solid var(--line); border-radius: 10px; padding: .6rem .9rem; margin: .4rem 0 .8rem; }
+details.prev-school > summary { cursor: pointer; font-weight: 600; padding: .2rem 0; }
+details.prev-school[open] > summary { margin-bottom: .6rem; }
