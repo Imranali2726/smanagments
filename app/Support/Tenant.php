@@ -41,6 +41,7 @@ class Tenant
         'remarks' => ['student-remarks'],
         'website' => ['website'],
         'online_tests' => ['online-tests', 'portal/online-tests'],
+        'ai' => ['result-comments/generate'],
     ];
 
     protected static ?School $school = null;

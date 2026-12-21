@@ -323,7 +323,8 @@ const ParentPortal = {
             <td><div class="flex"><div class="progress grow"><i style="width:${Math.min(100, s.percentage)}%;${s.passed ? '' : 'background:var(--bad)'}"></i></div><small class="nowrap">${fmt.num(s.percentage)}%</small></div></td>
             <td>${esc(s.grade || '')}</td><td><small>${esc(s.remarks || '')}</small></td></tr>`).join('')}
         </tbody></table></div>
-        ${c.grade_remarks ? `<div class="card-body" style="border-top:1px solid var(--line)"><b>Remarks:</b> ${esc(c.grade_remarks)}</div>` : ''}</div>`;
+        ${c.grade_remarks ? `<div class="card-body" style="border-top:1px solid var(--line)"><b>Remarks:</b> ${esc(c.grade_remarks)}</div>` : ''}
+        ${c.teacher_comment ? `<div class="card-body" style="border-top:1px solid var(--line)"><b>Class teacher's comment</b><p style="margin:.35rem 0 0;line-height:1.5">${esc(c.teacher_comment)}</p></div>` : ''}</div>`;
         const btn = $('#pdfBtn', view);
         btn.onclick = () => busy(btn, () => API.download(path, { pdf: 1 }, 'report-card.pdf').catch((e) => toast(e.message, 'error')));
     },

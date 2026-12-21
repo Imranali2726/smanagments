@@ -194,3 +194,16 @@ Router.add('teacher', '/online-tests', 'Quizzes & Assignments', (v, _p, q) => On
 Router.add('teacher', '/online-tests/new', 'New quiz / assignment', (v, _p, q) => OnlineTests.staffForm(v, null, q));
 Router.add('teacher', '/online-tests/:id', 'Edit quiz / assignment', (v, p) => OnlineTests.staffForm(v, +p.id));
 Router.add('teacher', '/online-tests/:id/results', 'Results', (v, p) => OnlineTests.staffResults(v, +p.id));
+
+/* ----- AI report-card comments for teachers (page code: ../brand/ai-comments.js) ----- */
+PORTAL_MODULES.exams.push('/ai-comments');
+NAV.teacher.splice(NAV.teacher.findIndex((n) => n[0] === '/results') + 1, 0, ['/ai-comments', 'Report Comments', 'sparkle']);
+ICONS.sparkle = '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>';
+Router.add('teacher', '/ai-comments', 'Report Card Comments', async (view, _p, q) => {
+    const scope = await TeacherPortal.scope();
+    if (!scope.sections.length) return TeacherPortal.noClasses(view);
+    const exams = (await API.get('/exams', { all: 1 })).data;
+    const examId = q.exam || exams[0]?.id || '';
+    const sectionId = q.section || (scope.sections.find((s) => s.isClassTeacher) || scope.sections[0]).id;
+    return AiComments.render(view, { exams, sections: scope.sections, examId, sectionId, go: (p) => Router.navigate('/ai-comments?' + new URLSearchParams(p)) });
+});

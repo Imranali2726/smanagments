@@ -173,7 +173,9 @@ Route::middleware(['auth:sanctum', 'tenant.user'])->group(function () {
         Route::post('/website/image', [WebsiteController::class, 'upload']);
 
         Route::apiResource('users', UserController::class);
+        Route::post('/users/bulk', [UserController::class, 'bulk']);
         Route::apiResource('payment-methods', PaymentMethodController::class);
+        Route::post('/payment-methods/bulk', [PaymentMethodController::class, 'bulk']);
         Route::delete('/fee-payments/{payment}', [FeeController::class, 'deletePayment']);
     });
 
@@ -185,13 +187,21 @@ Route::middleware(['auth:sanctum', 'tenant.user'])->group(function () {
         Route::get('/staff-activity/performance', [StaffActivityController::class, 'performance']);
 
         Route::apiResource('academic-sessions', AcademicSessionController::class);
+        Route::post('/academic-sessions/bulk', [AcademicSessionController::class, 'bulk']);
         Route::apiResource('classes', SchoolClassController::class)->except(['index', 'show']);
+        Route::post('/classes/bulk', [SchoolClassController::class, 'bulk']);
         Route::apiResource('sections', SectionController::class)->except(['index', 'show']);
+        Route::post('/sections/bulk', [SectionController::class, 'bulk']);
         Route::apiResource('subjects', SubjectController::class)->except(['index', 'show']);
+        Route::post('/subjects/bulk', [SubjectController::class, 'bulk']);
         Route::apiResource('class-subjects', ClassSubjectController::class)->except(['index', 'show']);
+        Route::post('/class-subjects/bulk', [ClassSubjectController::class, 'bulk']);
         Route::apiResource('teachers', TeacherController::class)->except(['index', 'show']);
+        Route::post('/teachers/bulk', [TeacherController::class, 'bulk']);
         Route::apiResource('guardians', GuardianController::class)->except(['index', 'show']);
+        Route::post('/guardians/bulk', [GuardianController::class, 'bulk']);
         Route::apiResource('students', StudentController::class)->except(['index', 'show']);
+        Route::post('/students/bulk', [StudentController::class, 'bulk']);
         Route::post('/students/promote', [StudentController::class, 'promote']);
         Route::patch('/students/bulk', [StudentController::class, 'bulkUpdate']);
         Route::post('/students/import', [StudentController::class, 'import']);
@@ -211,25 +221,36 @@ Route::middleware(['auth:sanctum', 'tenant.user'])->group(function () {
         Route::post('/admission-applications/{id}/reject', [AdmissionApplicationController::class, 'reject']);
 
         Route::apiResource('exam-schedules', ExamScheduleController::class)->except(['index', 'show']);
+        Route::post('/exam-schedules/bulk', [ExamScheduleController::class, 'bulk']);
         Route::apiResource('leave-types', LeaveTypeController::class)->except(['index']);
+        Route::post('/leave-types/bulk', [LeaveTypeController::class, 'bulk']);
         Route::post('/leave-requests/{id}/approve', [LeaveRequestController::class, 'approve']);
         Route::post('/leave-requests/{id}/reject', [LeaveRequestController::class, 'reject']);
 
         Route::apiResource('vehicles', VehicleController::class);
+        Route::post('/vehicles/bulk', [VehicleController::class, 'bulk']);
 
         // Hostel
         Route::apiResource('hostels', HostelController::class);
+        Route::post('/hostels/bulk', [HostelController::class, 'bulk']);
         Route::apiResource('hostel-rooms', HostelRoomController::class);
+        Route::post('/hostel-rooms/bulk', [HostelRoomController::class, 'bulk']);
         Route::get('/hostels-occupancy', [HostelAllocationController::class, 'occupancy']);
         Route::get('/hostel-allocations', [HostelAllocationController::class, 'index']);
         Route::post('/hostel-allocations', [HostelAllocationController::class, 'store']);
         Route::post('/hostel-allocations/{allocation}/vacate', [HostelAllocationController::class, 'vacate']);
         Route::apiResource('timetables', TimetableController::class)->except(['index', 'show']);
+        Route::post('/timetables/bulk', [TimetableController::class, 'bulk']);
         Route::apiResource('exams', ExamController::class)->except(['index', 'show']);
+        Route::post('/exams/bulk', [ExamController::class, 'bulk']);
         Route::apiResource('grades', GradeController::class)->except(['index', 'show']);
+        Route::post('/grades/bulk', [GradeController::class, 'bulk']);
         Route::apiResource('transport-routes', TransportRouteController::class);
+        Route::post('/transport-routes/bulk', [TransportRouteController::class, 'bulk']);
         Route::apiResource('notices', NoticeController::class);
+        Route::post('/notices/bulk', [NoticeController::class, 'bulk']);
         Route::apiResource('events', EventController::class);
+        Route::post('/events/bulk', [EventController::class, 'bulk']);
         Route::put('/student-remarks/{id}', [StudentRemarkController::class, 'update']);
         Route::delete('/student-remarks/{id}', [StudentRemarkController::class, 'destroy']);
 
@@ -292,13 +313,20 @@ Route::middleware(['auth:sanctum', 'tenant.user'])->group(function () {
         Route::get('/results/student-progress', [ResultController::class, 'studentProgress']);
 
         Route::apiResource('homework', HomeworkController::class);
+        Route::post('/homework/bulk', [HomeworkController::class, 'bulk']);
         Route::post('/homework/{homework}', [HomeworkController::class, 'update']); // multipart update
         Route::get('/homework/{homework}/submissions', [HomeworkSubmissionController::class, 'index']);
         Route::post('/homework-submissions/{submission}/evaluate', [HomeworkSubmissionController::class, 'evaluate']);
 
         // Download center
         Route::apiResource('study-materials', StudyMaterialController::class);
+        Route::post('/study-materials/bulk', [StudyMaterialController::class, 'bulk']);
         Route::post('/study-materials/{study_material}', [StudyMaterialController::class, 'update']); // multipart update
+
+        // Report-card comments of the class teacher (AI drafts or by hand)
+        Route::get('/result-comments', [\App\Http\Controllers\Api\ResultCommentController::class, 'index']);
+        Route::put('/result-comments', [\App\Http\Controllers\Api\ResultCommentController::class, 'update']);
+        Route::post('/result-comments/generate', [\App\Http\Controllers\Api\ResultCommentController::class, 'generate'])->middleware('throttle:30,1');
 
         Route::get('/student-remarks', [StudentRemarkController::class, 'index']);
         Route::post('/student-remarks', [StudentRemarkController::class, 'store']);
@@ -310,7 +338,9 @@ Route::middleware(['auth:sanctum', 'tenant.user'])->group(function () {
     // ---------- Finance: accountants ----------
     Route::middleware('role:accountant')->group(function () {
         Route::apiResource('fee-types', FeeTypeController::class);
+        Route::post('/fee-types/bulk', [FeeTypeController::class, 'bulk']);
         Route::apiResource('fee-structures', FeeStructureController::class);
+        Route::post('/fee-structures/bulk', [FeeStructureController::class, 'bulk']);
 
         Route::get('/fee-invoices', [FeeController::class, 'index']);
         Route::post('/fee-invoices', [FeeController::class, 'store']);
@@ -342,31 +372,42 @@ Route::middleware(['auth:sanctum', 'tenant.user'])->group(function () {
         Route::get('/payroll/{salary}/slip', [PayrollController::class, 'slip']);
 
         Route::apiResource('expenses', ExpenseController::class);
+        Route::post('/expenses/bulk', [ExpenseController::class, 'bulk']);
         Route::apiResource('incomes', IncomeController::class);
+        Route::post('/incomes/bulk', [IncomeController::class, 'bulk']);
         Route::get('/reports/income-expense', [ReportController::class, 'incomeExpense']);
 
         // Inventory & assets (store)
         Route::apiResource('suppliers', SupplierController::class);
+        Route::post('/suppliers/bulk', [SupplierController::class, 'bulk']);
         Route::apiResource('inventory-items', InventoryItemController::class);
+        Route::post('/inventory-items/bulk', [InventoryItemController::class, 'bulk']);
         Route::get('/stock-movements', [InventoryController::class, 'movements']);
         Route::post('/stock-movements', [InventoryController::class, 'store']);
         Route::get('/inventory/report', [InventoryController::class, 'report']);
         Route::apiResource('assets', AssetController::class);
+        Route::post('/assets/bulk', [AssetController::class, 'bulk']);
     });
 
     // ---------- Front office: receptionists ----------
     Route::middleware('role:receptionist')->group(function () {
         Route::apiResource('admission-enquiries', AdmissionEnquiryController::class);
+        Route::post('/admission-enquiries/bulk', [AdmissionEnquiryController::class, 'bulk']);
         Route::apiResource('visitors', VisitorController::class);
+        Route::post('/visitors/bulk', [VisitorController::class, 'bulk']);
         Route::apiResource('phone-calls', PhoneCallController::class);
+        Route::post('/phone-calls/bulk', [PhoneCallController::class, 'bulk']);
         Route::apiResource('postal-records', PostalRecordController::class);
+        Route::post('/postal-records/bulk', [PostalRecordController::class, 'bulk']);
         Route::post('/postal-records/{postal_record}', [PostalRecordController::class, 'update']); // multipart update
         Route::apiResource('complaints', ComplaintController::class);
+        Route::post('/complaints/bulk', [ComplaintController::class, 'bulk']);
     });
 
     // ---------- Library: librarians ----------
     Route::middleware('role:librarian')->group(function () {
         Route::apiResource('books', BookController::class);
+        Route::post('/books/bulk', [BookController::class, 'bulk']);
         Route::get('/book-issues', [LibraryController::class, 'index']);
         Route::post('/book-issues', [LibraryController::class, 'issue']);
         Route::post('/book-issues/{issue}/return', [LibraryController::class, 'returnBook']);

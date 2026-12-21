@@ -613,11 +613,11 @@ const Pages = {
         $('#impBtn', view).onclick = () => Pages.importStudents();
         $('#proBtn', view).onclick = () => Pages.promote();
 
-        const res = await API.get('/students', { page, per_page: 20, search: q.search, school_class_id: q.class, section_id: q.section, status: q.status === 'any' ? '' : (q.status || 'active') });
+        const res = await API.get('/students', { page, per_page: +q.per || 20, search: q.search, school_class_id: q.class, section_id: q.section, status: q.status === 'any' ? '' : (q.status || 'active') });
         const list = $('#list', view);
         if (!res.data.length) { list.innerHTML = emptyHtml('No students found', 'Try a different filter or add a new student.', 'users'); return; }
         list.innerHTML = `<div class="table-wrap"><table class="table"><thead><tr><th>Adm. no</th><th>Name</th><th>Class</th><th class="hide-sm">Guardian</th><th>Status</th><th></th></tr></thead><tbody>
-            ${res.data.map((s) => `<tr><td class="nowrap">${esc(s.admission_no || '—')}</td>
+            ${res.data.map((s) => `<tr data-id="${s.id}"><td class="nowrap">${esc(s.admission_no || '—')}</td>
                 <td><a href="javascript:void 0" data-prof="${s.id}"><b>${esc(s.full_name)}</b></a><br><small>Roll ${esc(s.roll_no || '—')} · ${fmt.cap(s.gender)}</small></td>
                 <td class="nowrap">${esc(s.school_class?.name || '—')} – ${esc(s.section?.name || '')}</td>
                 <td class="hide-sm">${esc(s.guardian?.name || '—')}<br><small>${esc(s.guardian?.phone || '')}</small></td>
@@ -632,6 +632,7 @@ const Pages = {
             if (!(await confirmBox(`Delete ${s.full_name}? This cannot be undone. To keep records, edit the student and set status to "Left" instead.`, { okText: 'Delete', danger: true }))) return;
             try { await API.del('/students/' + s.id); toast('Student deleted.'); Router.resolve(); } catch (err) { toast(err.message, 'error'); }
         }));
+        if (typeof Bulk !== 'undefined') Bulk.attach(list, { path: '/students', q, actions: await Bulk.forPage.students(q) });
     },
 
     async studentForm(s = null) {
@@ -694,11 +695,11 @@ const Pages = {
         $('[name=type]', flt).onchange = () => flt.requestSubmit();
         $('#addBtn', view).onclick = () => Pages.teacherForm();
 
-        const res = await API.get('/teachers', { page, per_page: 20, search: q.search, staff_type: q.type });
+        const res = await API.get('/teachers', { page, per_page: +q.per || 20, search: q.search, staff_type: q.type });
         const list = $('#list', view);
         if (!res.data.length) { list.innerHTML = emptyHtml('No staff found', '', 'user'); return; }
         list.innerHTML = `<div class="table-wrap"><table class="table"><thead><tr><th>Emp. no</th><th>Name</th><th class="hide-sm">Designation</th><th class="hide-sm">Phone</th><th>Login</th><th>Status</th><th></th></tr></thead><tbody>
-            ${res.data.map((t) => `<tr><td class="nowrap">${esc(t.employee_no || '—')}</td>
+            ${res.data.map((t) => `<tr data-id="${t.id}"><td class="nowrap">${esc(t.employee_no || '—')}</td>
                 <td><b>${esc(t.name)}</b><br><small>${esc(t.qualification || '')}</small></td>
                 <td class="hide-sm">${esc(t.designation || '—')}<br><small>${fmt.cap(t.staff_type)}</small></td>
                 <td class="hide-sm nowrap">${esc(t.phone || '—')}</td>
@@ -713,6 +714,7 @@ const Pages = {
             if (!(await confirmBox(`Delete ${t.name}? This cannot be undone. You can set status to "Inactive" instead.`, { okText: 'Delete', danger: true }))) return;
             try { await API.del('/teachers/' + t.id); toast('Staff member deleted.'); Lookups.reset('teachers'); Router.resolve(); } catch (err) { toast(err.message, 'error'); }
         }));
+        if (typeof Bulk !== 'undefined') Bulk.attach(list, { path: '/teachers', q, actions: Bulk.forPage.teachers(q) });
     },
 
     teacherForm(t = null) {
@@ -975,12 +977,12 @@ const Pages = {
         <div class="tabs">${['pending', 'approved', 'rejected', ''].map((s) => `<button data-st="${s}" class="${status === s ? 'active' : ''}">${s ? fmt.cap(s) : 'All'}</button>`).join('')}</div>
         <div class="card" id="list">${loadingHtml()}</div>`;
         $$('[data-st]', view).forEach((b) => (b.onclick = () => go('/admissions', { status: b.dataset.st || 'all' })));
-        const res = await API.get('/admission-applications', { page, per_page: 20, status: status === 'all' ? '' : status });
+        const res = await API.get('/admission-applications', { page, per_page: +q.per || 20, status: status === 'all' ? '' : status });
         if (status === 'all') $('[data-st=""]', view).classList.add('active');
         const list = $('#list', view);
         if (!res.data.length) { list.innerHTML = emptyHtml('No applications', 'Online applications from the portal\'s "Apply for admission" page show up here.', 'cap'); return; }
         list.innerHTML = `<div class="table-wrap"><table class="table"><thead><tr><th>Application</th><th>Student</th><th>Class</th><th class="hide-sm">Guardian</th><th>Status</th><th></th></tr></thead><tbody>
-        ${res.data.map((a) => `<tr><td class="nowrap"><b>${esc(a.application_no || '#' + a.id)}</b><br><small>${fmt.date(a.created_at)}</small></td>
+        ${res.data.map((a) => `<tr data-id="${a.id}"><td class="nowrap"><b>${esc(a.application_no || '#' + a.id)}</b><br><small>${fmt.date(a.created_at)}</small></td>
             <td>${esc(a.first_name)} ${esc(a.last_name || '')}<br><small>${fmt.cap(a.gender)}${a.date_of_birth ? ' · DOB ' + fmt.date(a.date_of_birth) : ''}</small></td>
             <td>${esc(a.school_class?.name || '—')}</td>
             <td class="hide-sm">${esc(a.guardian_name)} (${esc(a.guardian_relation || '')})<br><small>${esc(a.guardian_phone)}</small></td>
@@ -1016,6 +1018,7 @@ const Pages = {
                 },
             });
         }));
+        if (typeof Bulk !== 'undefined') Bulk.attach(list, { path: '/admissions', q, actions: Bulk.forPage.admissions(q) });
     },
 
     /* ---------- Leave requests ---------- */
@@ -1031,11 +1034,11 @@ const Pages = {
         <div class="card" id="list">${loadingHtml()}</div>`;
         $$('[data-st]', view).forEach((b) => (b.onclick = () => go('/leaves', { status: b.dataset.st, type })));
         $$('[data-type]', view).forEach((b) => (b.onclick = () => go('/leaves', { status, type: b.dataset.type })));
-        const res = await API.get('/leave-requests', { page, per_page: 20, status: status === 'all' ? '' : status, type });
+        const res = await API.get('/leave-requests', { page, per_page: +q.per || 20, status: status === 'all' ? '' : status, type });
         const list = $('#list', view);
         if (!res.data.length) { list.innerHTML = emptyHtml('No leave requests', '', 'leave'); return; }
         list.innerHTML = `<div class="table-wrap"><table class="table"><thead><tr><th>Who</th><th>Type</th><th>Dates</th><th class="hide-sm">Reason</th><th>Status</th><th></th></tr></thead><tbody>
-        ${res.data.map((l) => `<tr><td><b>${esc(l.teacher?.name || (l.student ? `${l.student.first_name} ${l.student.last_name || ''}` : '—'))}</b><br><small>${l.teacher ? 'Staff · ' + esc(l.teacher.employee_no || '') : 'Student · ' + esc(l.student?.admission_no || '')}</small></td>
+        ${res.data.map((l) => `<tr data-id="${l.id}"><td><b>${esc(l.teacher?.name || (l.student ? `${l.student.first_name} ${l.student.last_name || ''}` : '—'))}</b><br><small>${l.teacher ? 'Staff · ' + esc(l.teacher.employee_no || '') : 'Student · ' + esc(l.student?.admission_no || '')}</small></td>
             <td>${esc(l.leave_type?.name || '—')}</td>
             <td class="nowrap">${fmt.dateShort(l.from_date)} – ${fmt.date(l.to_date)}<br><small>${l.days} day(s)</small></td>
             <td class="hide-sm"><span class="clamp">${esc(l.reason)}</span></td>
@@ -1054,6 +1057,7 @@ const Pages = {
                 },
             });
         }));
+        if (typeof Bulk !== 'undefined') Bulk.attach(list, { path: '/leaves', q, actions: Bulk.forPage.leaves(q) });
     },
 };
 
@@ -1154,7 +1158,7 @@ const Crud = {
             $$('[data-tool]', flt).forEach((b) => (b.onclick = () => cfg.toolbar[+b.dataset.tool].run(q, b)));
             if ($('#addBtn', view)) $('#addBtn', view).onclick = () => Crud.form(cfg);
 
-            const params = { page, per_page: 20, search: q.search, ...(cfg.params ? cfg.params(q) : {}) };
+            const params = { page, per_page: +q.per || 20, search: q.search, ...(cfg.params ? cfg.params(q) : {}) };
             filters.forEach((f) => { const v = q[f.name] ?? f.default; if (v !== undefined && v !== '' && (v !== 'all' || f.passAll)) params[f.param || f.name] = v; });
             const res = await API.get(cfg.endpoint, params);
             if (cfg.above) cfg.above($('#above', view), res, q);
@@ -1163,7 +1167,7 @@ const Crud = {
             if (!rows.length) { list.innerHTML = emptyHtml(cfg.empty || `No ${cfg.title.toLowerCase()} yet`, cfg.fields && cfg.canAdd !== false ? `Click "Add ${cfg.singular}" to create one.` : '', cfg.icon || 'inbox'); return; }
             const acts = cfg.actions || [];
             list.innerHTML = `<div class="table-wrap"><table class="table"><thead><tr>${cfg.columns.map((c) => `<th class="${c.cls || ''}">${esc(c.label)}</th>`).join('')}<th></th></tr></thead><tbody>
-                ${rows.map((r, i) => `<tr>${cfg.columns.map((c) => `<td class="${c.cls || ''}">${c.render ? c.render(r) : esc(r[c.key] ?? '—')}</td>`).join('')}
+                ${rows.map((r, i) => `<tr data-id="${r.id}">${cfg.columns.map((c) => `<td class="${c.cls || ''}">${c.render ? c.render(r) : esc(r[c.key] ?? '—')}</td>`).join('')}
                 <td class="right nowrap">${acts.filter((a) => !a.show || a.show(r)).map((a, j) => `<button class="btn ${a.primary ? '' : 'ghost'} sm" data-act="${acts.indexOf(a)}" data-i="${i}" title="${esc(a.label)}">${a.icon ? icon(a.icon) : ''}${a.icon && !a.text ? '' : esc(a.label)}</button>`).join(' ')}
                     ${cfg.fields && cfg.canEdit !== false ? `<button class="btn ghost sm" data-edit="${i}" title="Edit">${icon('edit')}</button>` : ''}
                     ${cfg.canDelete !== false ? `<button class="btn ghost sm" data-del="${i}" title="Delete">${icon('trash')}</button>` : ''}</td></tr>`).join('')}
@@ -1177,6 +1181,7 @@ const Crud = {
                 if (!(await confirmBox(`Delete "${name}"? This cannot be undone.`, { okText: 'Delete', danger: true }))) return;
                 try { const x = await API.del(`${cfg.endpoint}/${r.id}`); toast(x?.message || 'Deleted.'); (cfg.reset || []).forEach((k) => Lookups.reset(k)); Router.resolve(); } catch (err) { toast(err.message, 'error'); }
             }));
+            if (typeof Bulk !== 'undefined' && cfg.bulk !== false) Bulk.attach(list, { path, q, actions: Bulk.forCrud(cfg) });
         };
     },
 
@@ -3549,7 +3554,7 @@ const Services = {
     dot(on, yes = 'Live', no = 'Not set up') { return on ? badge('active', yes) : badge('pending', no); },
     async page(view) {
         const d = await API.get('/platform/services');
-        const s = d.sms, w = d.whatsapp, m = d.mail, c = d.support;
+        const s = d.sms, w = d.whatsapp, m = d.mail, c = d.support, ai = d.ai || {};
         const o = (list, cur) => list.map(([v, t]) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${t}</option>`).join('');
         view.innerHTML = `
         <div class="alert info mb">${icon('lock')}<div>Only the super admin can see and change these settings. Passwords and API keys are saved encrypted and are never shown again; leave a key empty to keep the saved one. Schools cannot see or change any of this; they only see their SMS balance.</div></div>
@@ -3578,6 +3583,14 @@ const Services = {
             <div class="form-row">${Services.f('WhatsApp', inp('whatsapp', c.whatsapp, 'text', 'placeholder="0300 9712726"'))}${Services.f('Phone', inp('phone', c.phone))}</div>
             ${Services.f('Email', inp('email', c.email, 'email', 'placeholder="info@aasschoolmanager.com"'))}
             <button class="btn">Save support contact</button>
+        </div></form>
+
+        <form class="card mt" id="svAi"><div class="card-head"><h2>AI (Claude)</h2>${Services.dot(d.status.ai, 'On', 'Off')}</div><div class="card-body">
+            <p class="muted">Writes report-card comments for teachers. Get an API key from <b>console.anthropic.com</b> (API keys) and add credit there; usage is billed to that account. A school can be switched off under its modules.</p>
+            <div class="form-row">${Services.f('Status', `<select name="driver">${o([['off', 'Off'], ['claude', 'On: Claude']], ai.driver)}</select>`)}${Services.f('Model', `<select name="model">${o([['claude-haiku-5-5', 'Claude Haiku 5.5 (fast, low cost)'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5 (best writing)']], ai.model)}</select>`)}</div>
+            ${Services.secret('api_key', 'API key', ai.api_key_set)}
+            ${Services.f('AI comments per school per month', inp('monthly_limit', ai.monthly_limit ?? 1000, 'number', 'min="0"'), `0 = no limit. All schools used ${d.ai_usage_month || 0} this month.`)}
+            <div class="flex mt" style="gap:.5rem;flex-wrap:wrap"><button class="btn">Save AI</button><button type="button" class="btn secondary" data-test="ai">${icon('send')} Test AI</button></div>
         </div></form>
         </div>
         <div>
@@ -3611,10 +3624,12 @@ const Services = {
             };
         };
         bind('svSms', 'sms'); bind('svWa', 'whatsapp'); bind('svSupport', 'support');
+        bind('svAi', 'ai', (v) => ({ ...v, monthly_limit: +v.monthly_limit || 0 }));
         bind('svMail', 'mail', (v) => ({ ...v, port: +v.port || 465 }));
 
         $$('[data-test]', view).forEach((b) => (b.onclick = () => {
             const sec = b.dataset.test, isMail = sec === 'mail';
+            if (sec === 'ai') return busy(b, async () => { try { const r = await API.post('/platform/services/ai/test', {}); toast(r.message + (r.response ? ' — ' + r.response : '')); } catch (err) { toast(err.message, 'error'); } });
             const mm = formModal({
                 title: isMail ? 'Send a test email' : sec === 'sms' ? 'Send a test SMS' : 'Send a test WhatsApp message',
                 submitText: 'Send test',
@@ -3642,4 +3657,21 @@ const Services = {
         if (i >= 0) NAV.splice(i, 0, ...entry); else NAV.push(...entry);
         Router.add('/services', 'Services & integrations', Services.page);
     };
+}
+
+/* ===========================================================
+   AI report-card comments (page code: ../brand/ai-comments.js)
+   =========================================================== */
+MODULE_INFO.exams[1].push('/ai-comments');
+MODULE_INFO.ai = ['AI features (report-card comments)', []];
+{
+    const i = NAV.findIndex((n) => n[0] === '/results');
+    NAV.splice(i >= 0 ? i + 1 : NAV.length, 0, ['/ai-comments', 'AI Report Comments', 'sparkle']);
+    ICONS.sparkle = '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>';
+    Router.add('/ai-comments', 'AI Report Comments', async (view, _p, q) => {
+        const [exams, sections] = await Promise.all([API.get('/exams', { all: 1 }).then((r) => r.data), Lookups.sections()]);
+        const examId = q.exam || exams[0]?.id || '';
+        const sectionId = q.section || sections[0]?.id || '';
+        return AiComments.render(view, { exams, sections, examId, sectionId, go: (p) => go('/ai-comments', p) });
+    });
 }

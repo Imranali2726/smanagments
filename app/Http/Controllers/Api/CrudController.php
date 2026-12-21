@@ -188,6 +188,58 @@ abstract class CrudController extends Controller
         return response()->json(['message' => 'Record deleted successfully.']);
     }
 
+    /**
+     * POST /<resource>/bulk  { action: "delete" | "update", ids: [..], values: {field: value} }
+     * Runs the normal destroy / update for every id, so each record goes through the same
+     * checks as when it is changed one by one. Returns what worked and what did not (with why).
+     */
+    public function bulk(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'action' => 'required|in:delete,update',
+            'ids' => 'required|array|min:1|max:500',
+            'ids.*' => 'integer',
+            'values' => 'required_if:action,update|array',
+        ]);
+        set_time_limit(180);
+
+        $done = [];
+        $failed = [];
+        foreach (array_unique($data['ids']) as $id) {
+            try {
+                if ($data['action'] === 'delete') {
+                    $res = app()->call([$this, 'destroy'], ['id' => (int) $id]);
+                } else {
+                    $sub = Request::create($request->url(), 'PUT', $data['values']);
+                    $sub->setUserResolver($request->getUserResolver());
+                    $sub->setRouteResolver($request->getRouteResolver());
+                    $res = $this->update($sub, (int) $id);
+                }
+                if ($res instanceof JsonResponse && $res->getStatusCode() >= 400) {
+                    $failed[] = ['id' => (int) $id, 'message' => $res->getData(true)['message'] ?? 'Not allowed.'];
+                } else {
+                    $done[] = (int) $id;
+                }
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                $failed[] = ['id' => (int) $id, 'message' => collect($e->errors())->flatten()->first() ?? $e->getMessage()];
+            } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+                $failed[] = ['id' => (int) $id, 'message' => 'Record not found.'];
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+                $failed[] = ['id' => (int) $id, 'message' => $e->getMessage() ?: 'Not allowed.'];
+            } catch (QueryException) {
+                $failed[] = ['id' => (int) $id, 'message' => 'Other records depend on this one.'];
+            }
+        }
+
+        $verb = $data['action'] === 'delete' ? 'deleted' : 'updated';
+
+        return response()->json([
+            'message' => count($done)." {$verb}".($failed ? ', '.count($failed).' could not be '.$verb : '').'.',
+            'done' => $done,
+            'failed' => $failed,
+        ]);
+    }
+
     /** On update every rule becomes "sometimes" so partial updates (PATCH) work. */
     protected function updateRules(Request $request, int $id): array
     {

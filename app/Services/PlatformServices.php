@@ -8,14 +8,14 @@ use Throwable;
 
 /**
  * Platform-wide service settings, managed only by the super admin
- * (SMS gateway, WhatsApp Cloud API, email / SMTP, support contact).
+ * (SMS gateway, WhatsApp Cloud API, email / SMTP, support contact, AI).
  *
  * Stored in platform_settings as JSON; secret fields are encrypted with APP_KEY and are
  * never sent back to the browser. When a section was never saved, the .env values are used.
  */
 class PlatformServices
 {
-    public const SECTIONS = ['sms', 'whatsapp', 'mail', 'support'];
+    public const SECTIONS = ['sms', 'whatsapp', 'mail', 'support', 'ai'];
 
     /** Fields that are stored encrypted and never returned. */
     public const SECRETS = [
@@ -23,6 +23,7 @@ class PlatformServices
         'whatsapp' => ['token'],
         'mail' => ['password'],
         'support' => [],
+        'ai' => ['api_key'],
     ];
 
     protected static array $cache = [];
@@ -69,6 +70,12 @@ class PlatformServices
                 'from_address' => '',
                 'from_name' => 'AAS School Manager',
                 'alert_email' => '',                                 // platform alerts go here
+            ],
+            'ai' => [
+                'driver' => 'off',                                   // off | claude
+                'api_key' => '',
+                'model' => 'claude-haiku-5-5',
+                'monthly_limit' => 1000,                             // AI comments per school per month (0 = no limit)
             ],
             'support' => [
                 'phone' => '',
@@ -159,6 +166,13 @@ class PlatformServices
         $w = static::get('whatsapp');
 
         return $w['driver'] === 'cloud' && $w['token'] !== '' && $w['phone_number_id'] !== '';
+    }
+
+    public static function aiLive(): bool
+    {
+        $a = static::get('ai');
+
+        return $a['driver'] === 'claude' && $a['api_key'] !== '';
     }
 
     public static function mailLive(): bool

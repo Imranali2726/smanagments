@@ -147,6 +147,7 @@ class ResultService
             'position' => $row['position'] ?? null,
             'class_strength' => $sectionResult->count(),
             'attendance' => $attendance,
+            'teacher_comment' => \App\Models\ResultComment::where('exam_id', $exam->id)->where('student_id', $student->id)->value('comment'),
         ];
     }
 }

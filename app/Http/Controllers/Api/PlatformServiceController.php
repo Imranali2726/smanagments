@@ -27,7 +27,9 @@ class PlatformServiceController extends Controller
             'sms' => PlatformServices::smsLive(),
             'whatsapp' => PlatformServices::whatsappLive(),
             'mail' => PlatformServices::mailLive(),
+            'ai' => PlatformServices::aiLive(),
         ];
+        $out['ai_usage_month'] = (int) \App\Models\AiUsage::withoutGlobalScopes()->where('ok', true)->where('created_at', '>=', now()->startOfMonth())->sum('items');
 
         return response()->json($out);
     }
@@ -39,7 +41,7 @@ class PlatformServiceController extends Controller
         $data = $request->validate($this->rules($section));
         PlatformServices::save($section, $data);
 
-        $label = ['sms' => 'SMS gateway', 'whatsapp' => 'WhatsApp', 'mail' => 'Email', 'support' => 'Support contact'][$section];
+        $label = ['sms' => 'SMS gateway', 'whatsapp' => 'WhatsApp', 'mail' => 'Email', 'support' => 'Support contact', 'ai' => 'AI'][$section];
 
         return response()->json(['message' => "{$label} settings saved.", 'settings' => PlatformServices::forView($section)]);
     }
@@ -47,7 +49,18 @@ class PlatformServiceController extends Controller
     /** POST /platform/services/{section}/test  { to } — nothing is charged to any school. */
     public function test(Request $request, SmsService $sms, string $section): JsonResponse
     {
-        abort_unless(in_array($section, ['sms', 'whatsapp', 'mail'], true), 404);
+        abort_unless(in_array($section, ['sms', 'whatsapp', 'mail', 'ai'], true), 404);
+
+        if ($section === 'ai') {
+            abort_unless(PlatformServices::aiLive(), 422, 'Choose "On: Claude", paste the API key and save first.');
+            try {
+                $r = app(\App\Services\AiService::class)->complete('Reply in one short sentence.', 'Say hello to a school principal in Pakistan.', 60);
+            } catch (Throwable $e) {
+                return response()->json(['message' => 'AI failed: '.mb_substr($e->getMessage(), 0, 400), 'ok' => false], 422);
+            }
+
+            return response()->json(['message' => 'AI is working.', 'ok' => true, 'response' => $r['text']]);
+        }
 
         if ($section === 'mail') {
             $to = $request->validate(['to' => 'required|email'])['to'];
@@ -122,6 +135,13 @@ class PlatformServiceController extends Controller
                 'from_name' => 'nullable|string|max:80',
                 'alert_email' => 'nullable|email|max:150',
                 'clear_password' => 'nullable|boolean',
+            ],
+            'ai' => [
+                'driver' => 'required|in:off,claude',
+                'api_key' => 'nullable|string|max:300',
+                'model' => 'required|string|max:60|regex:/^[a-z0-9.\-]+$/',
+                'monthly_limit' => 'required|integer|min:0|max:1000000',
+                'clear_api_key' => 'nullable|boolean',
             ],
             'support' => [
                 'phone' => 'nullable|string|max:30',

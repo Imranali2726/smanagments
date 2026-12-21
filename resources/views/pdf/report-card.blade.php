@@ -21,6 +21,9 @@
     table.summary { margin-top: 14px; }
     table.summary td { border: 1px solid #666; padding: 6px; text-align: center; }
     table.summary td.k { background: #eef2f9; font-weight: bold; }
+    .comment { margin-top: 12px; border: 1px solid #666; padding: 8px 10px; }
+    .comment .k { font-weight: bold; margin-bottom: 4px; }
+    .comment .t { line-height: 1.5; }
     .signatures { margin-top: 60px; display: table; width: 100%; }
     .signatures div { display: table-cell; text-align: center; }
     .signatures span { border-top: 1px solid #333; padding: 0 20px; }
@@ -91,6 +94,13 @@
     <tr><td class="k">Remarks</td><td colspan="5" style="text-align:left">{{ $card['grade_remarks'] }}</td></tr>
     @endif
 </table>
+
+@if (! empty($card['teacher_comment']))
+<div class="comment">
+    <div class="k">Class teacher's comment</div>
+    <div class="t">{{ $card['teacher_comment'] }}</div>
+</div>
+@endif
 
 <div class="signatures">
     <div><span>Class Teacher</span></div>
