@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -13,7 +14,15 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('result_comments', function (Blueprint $table) {
+        // A half-finished earlier run can leave a table behind (MySQL cannot roll back CREATE TABLE).
+        // An empty leftover is rebuilt; one that already holds data is kept as it is.
+        foreach (['ai_usages', 'result_comments'] as $t) {
+            if (Schema::hasTable($t) && ! DB::table($t)->exists()) {
+                Schema::drop($t);
+            }
+        }
+
+        if (! Schema::hasTable('result_comments')) Schema::create('result_comments', function (Blueprint $table) {
             $table->id();
             $table->foreignId('school_id')->constrained()->cascadeOnDelete();
             $table->foreignId('exam_id')->constrained()->cascadeOnDelete();
@@ -26,7 +35,7 @@ return new class extends Migration
             $table->unique(['exam_id', 'student_id']);
         });
 
-        Schema::create('ai_usages', function (Blueprint $table) {
+        if (! Schema::hasTable('ai_usages')) Schema::create('ai_usages', function (Blueprint $table) {
             $table->id();
             $table->foreignId('school_id')->nullable()->constrained()->cascadeOnDelete();
             $table->foreignId('user_id')->nullable()->constrained()->nullOnDelete();
