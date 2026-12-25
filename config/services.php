@@ -14,6 +14,6 @@ return [
         'phone_number_id' => env('WHATSAPP_PHONE_NUMBER_ID'),
         'template' => env('WHATSAPP_TEMPLATE'),     // optional approved template name
         'language' => env('WHATSAPP_TEMPLATE_LANGUAGE', 'en'),
-        'version' => env('WHATSAPP_API_VERSION', 'v21.0'),
+        'version' => env('WHATSAPP_API_VERSION', 'v25.0'),
     ],
 ];

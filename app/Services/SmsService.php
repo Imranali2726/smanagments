@@ -2,8 +2,10 @@
 
 namespace App\Services;
 
+use App\Jobs\DeliverMessage;
 use App\Models\Setting;
 use App\Models\SmsLog;
+use App\Models\WhatsappAccount;
 use App\Support\Tenant;
 use Illuminate\Support\Facades\Http;
 use Throwable;
@@ -13,8 +15,9 @@ use Throwable;
  *
  * Channel is chosen per call, or from settings.notification_channel (sms | whatsapp | both).
  *  - SMS:      SMS_DRIVER=log (just store) | http (generic gateway, see sendSms())
- *  - WhatsApp: WHATSAPP_DRIVER=log | cloud (Meta WhatsApp Cloud API)
- * Every message is stored in sms_logs with its channel and delivery status.
+ *  - WhatsApp: the school's own account (WhatsappAccount) when connected, otherwise the platform's
+ *              WHATSAPP_DRIVER=log | cloud (Meta WhatsApp Cloud API)
+ * Every message is stored in sms_logs with its channel and delivery status, and sent by a queue job.
  * Urdu text is supported (sent as unicode).
  */
 class SmsService
@@ -25,62 +28,138 @@ class SmsService
     /** Messages the gateway rejected in the last send() call. */
     public int $failed = 0;
 
+    /** Messages waiting in the queue after the last send() call. */
+    public int $queued = 0;
+
     /**
-     * Sends to every number, using the school's SMS quota (see SmsQuota).
-     * When the quota runs out the rest are stored as "blocked" and not sent.
+     * Stores a message for every number and hands each one to a queue job (see process()).
+     * WhatsApp goes through the school's own account when it has connected one; that does not use
+     * the SMS quota. When the quota runs out the rest are stored as "blocked" and not sent.
      *
-     * @return int number of recipients that got at least one message
+     * @param  string|null  $event  absent | voucher | reminder | payment | result | notice
+     * @param  string|null  $ref  the same ref is never sent twice to one number on one channel
+     * @param  array|null  $meta  approved Meta template and its values
+     * @return int number of recipients that got (or will get) at least one message
      */
-    public function send(array|string|null $numbers, string $message, ?int $sentBy = null, ?string $channel = null): int
+    public function send(array|string|null $numbers, string $message, ?int $sentBy = null, ?string $channel = null,
+        ?string $event = null, ?string $ref = null, ?array $meta = null): int
     {
         $channel ??= Setting::get('notification_channel', 'sms');
         $channels = $this->channels($channel);
         $numbers = array_values(array_unique(array_filter(array_map([$this, 'normalize'], (array) $numbers))));
         $school = Tenant::school();
+        $own = $this->ownWhatsapp();
         $this->blocked = 0;
         $this->failed = 0;
+        $this->queued = 0;
         $reached = 0;
+        $quotaUsed = false;
 
         foreach ($numbers as $number) {
             $got = false;
             foreach ($channels as $ch) {
-                $credits = SmsQuota::credits($message, $ch);
-                if (! SmsQuota::take($school, $credits)) {
+                if ($ref && SmsLog::where('ref', $ref)->where('to', $number)->where('channel', $ch)->whereIn('status', ['queued', 'sending', 'sent'])->exists()) {
+                    continue;
+                }
+                $viaSchool = $ch === 'whatsapp' && $own;
+                $credits = $viaSchool ? 0 : SmsQuota::credits($message, $ch);
+                $row = ['to' => $number, 'channel' => $ch, 'message' => $message, 'sent_by' => $sentBy, 'event' => $event, 'ref' => $ref,
+                    'account' => $viaSchool ? 'school' : 'platform'];
+                if ($credits && ! SmsQuota::take($school, $credits)) {
                     $this->blocked++;
-                    SmsLog::create(['to' => $number, 'channel' => $ch, 'message' => $message, 'status' => 'blocked',
-                        'response' => 'SMS limit reached', 'sent_by' => $sentBy]);
+                    SmsLog::create($row + ['status' => 'blocked', 'response' => 'SMS limit reached']);
 
                     continue;
                 }
+                $quotaUsed = $quotaUsed || $credits > 0;
 
-                [$status, $response] = $this->deliver($ch, $number, $message);
+                $log = SmsLog::create($row + ['status' => 'queued', 'credits' => $credits, 'meta' => $meta]);
+                DeliverMessage::dispatch($log->id, $school?->id);
 
-                // Only messages the gateway accepted use the quota.
-                if ($status === 'sent') {
-                    $got = true;
-                } else {
-                    SmsQuota::refund($school, $credits);
-                    $got = $got || $status === 'logged';
-                    $this->failed += $status === 'failed' ? 1 : 0;
-                }
-
-                SmsLog::create([
-                    'to' => $number,
-                    'channel' => $ch,
-                    'message' => $message,
-                    'status' => $status,
-                    'response' => $response,
-                    'sent_by' => $sentBy,
-                ]);
+                // Without a background queue (QUEUE_CONNECTION=sync) the result is known already.
+                $status = $log->refresh()->status;
+                $got = $got || $status !== 'failed';
+                $this->failed += $status === 'failed' ? 1 : 0;
+                $this->queued += $status === 'queued' ? 1 : 0;
             }
             $reached += $got ? 1 : 0;
         }
 
-        if ($numbers) {
+        if ($numbers && ($quotaUsed || $this->blocked)) {
             SmsQuota::notify($school);
         }
 
         return $reached;
+    }
+
+    /** The current school's own WhatsApp account, when it is switched on and complete. */
+    public function ownWhatsapp(): ?WhatsappAccount
+    {
+        $account = WhatsappAccount::current();
+
+        return $account?->isLive() ? $account : null;
+    }
+
+    /**
+     * Queue job: deliver one stored message of the current school.
+     *
+     * @return bool true when the provider was not reachable and the message should be tried again
+     */
+    public function process(int $logId, bool $canRetry, bool $isRetry): bool
+    {
+        // Only one worker can take the message, and only inside its own school.
+        $query = fn () => SmsLog::withoutGlobalScopes()->where('id', $logId)->where('school_id', Tenant::id());
+        if (! $query()->where('status', 'queued')->update(['status' => 'sending', 'updated_at' => now()])) {
+            if ($isRetry) {
+                $this->giveUp($logId, 'Sending was interrupted. The message may have been delivered, so it was not sent again.');
+            }
+
+            return false;
+        }
+        $log = $query()->first();
+
+        [$status, $response, $retry] = $this->attempt($log);
+        if ($retry && $canRetry) {
+            $log->update(['status' => 'queued', 'response' => $response]);
+
+            return true;
+        }
+        $this->finish($log, $status, $response);
+
+        return false;
+    }
+
+    /** Mark an unfinished message as failed and give its credits back. */
+    public function giveUp(int $logId, string $reason): void
+    {
+        $log = SmsLog::withoutGlobalScopes()->where('id', $logId)->where('school_id', Tenant::id())->whereIn('status', ['queued', 'sending'])->first();
+        if ($log) {
+            $this->finish($log, 'failed', mb_substr($reason, 0, 1000));
+        }
+    }
+
+    protected function finish(SmsLog $log, string $status, ?string $response): void
+    {
+        // Only messages the gateway accepted use the quota.
+        if ($status !== 'sent') {
+            SmsQuota::refund(Tenant::school(), (int) $log->credits);
+        }
+        $log->update(['status' => $status, 'response' => $response, 'credits' => $status === 'sent' ? $log->credits : 0]);
+    }
+
+    /** @return array{0: string, 1: ?string, 2: bool} status, response, may be tried again */
+    protected function attempt(SmsLog $log): array
+    {
+        if ($log->account === 'school') {
+            // Never through another account: a disconnected school's message fails instead.
+            $own = $this->ownWhatsapp();
+
+            return $own
+                ? app(WhatsappGateway::class)->viaSchool($own, $log->to, $log->message, $log->meta)
+                : ['failed', 'The WhatsApp account of the school was disconnected before this message was sent.', false];
+        }
+
+        return [...$this->deliver($log->channel, $log->to, $log->message), false];
     }
 
     /**
@@ -90,7 +169,7 @@ class SmsService
     public function channels(string $channel): array
     {
         $sms = PlatformServices::smsLive();
-        $wa = PlatformServices::whatsappLive();
+        $wa = $this->ownWhatsapp() || PlatformServices::whatsappLive();
         $want = $channel === 'both' ? ['sms', 'whatsapp'] : [$channel];
         $live = array_values(array_filter($want, fn ($c) => $c === 'sms' ? $sms : $wa));
         if ($live) {
@@ -103,7 +182,7 @@ class SmsService
         return $want;   // nothing set up: messages are only stored (status "logged")
     }
 
-    /** Send one message on one channel. Returns [status, response]: sent | failed | logged. */
+    /** Send one message on one channel through the platform's account. Returns [status, response]: sent | failed | logged. */
     public function deliver(string $channel, string $number, string $message): array
     {
         return $channel === 'whatsapp' ? $this->sendWhatsApp($number, $message) : $this->sendSms($number, $message);
@@ -162,10 +241,7 @@ class SmsService
         }
     }
 
-    /**
-     * WhatsApp Cloud API. Free-form text is delivered only inside the 24-hour customer window;
-     * outside it Meta requires an approved template (one body variable; the message is sent as that variable).
-     */
+    /** The platform's WhatsApp (super admin > Services), for schools without their own account. */
     protected function sendWhatsApp(string $number, string $message): array
     {
         $w = PlatformServices::get('whatsapp');
@@ -176,22 +252,7 @@ class SmsService
             return ['failed', 'WhatsApp credentials are not set'];
         }
 
-        $payload = $w['template']
-            ? ['messaging_product' => 'whatsapp', 'to' => $number, 'type' => 'template', 'template' => [
-                'name' => $w['template'],
-                'language' => ['code' => $w['language'] ?: 'en'],
-                'components' => [['type' => 'body', 'parameters' => [['type' => 'text', 'text' => $message]]]],
-            ]]
-            : ['messaging_product' => 'whatsapp', 'to' => $number, 'type' => 'text', 'text' => ['body' => $message]];
-
-        try {
-            $res = Http::timeout(20)->withToken($w['token'])
-                ->post('https://graph.facebook.com/'.($w['version'] ?: 'v21.0')."/{$w['phone_number_id']}/messages", $payload);
-
-            return [$res->successful() ? 'sent' : 'failed', mb_substr($res->body(), 0, 1000)];
-        } catch (Throwable $e) {
-            return ['failed', mb_substr($e->getMessage(), 0, 1000)];
-        }
+        return array_slice(app(WhatsappGateway::class)->cloud($w, $number, $message), 0, 2);
     }
 
     protected function isUnicode(string $text): bool

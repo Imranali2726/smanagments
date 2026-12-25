@@ -27,7 +27,8 @@ class SettingController extends Controller
             $rules[$numeric] = 'nullable|numeric|min:0';
         }
         $rules['notification_channel'] = 'nullable|in:sms,whatsapp,both';
-        foreach (['sms_on_absence', 'sms_on_payment', 'online_admission_open'] as $bool) {
+        $rules['overdue_reminder_days'] = ['nullable', 'string', 'max:50', 'regex:/^\d{1,3}(,\d{1,3})*$/'];
+        foreach (['sms_on_absence', 'sms_on_payment', 'sms_on_voucher', 'sms_on_result', 'sms_on_notice', 'sms_on_overdue', 'online_admission_open'] as $bool) {
             $rules[$bool] = 'nullable|boolean';
         }
 

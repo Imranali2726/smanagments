@@ -300,7 +300,7 @@ const ROLE_PAGES = {
     admin: null,
     owner: null,
     // Principal: runs the school, but school settings, website, user accounts and payment methods stay with the admin.
-    principal: { except: ['/settings', '/website', '/users', '/payment-methods'] },
+    principal: { except: ['/settings', '/whatsapp', '/website', '/users', '/payment-methods'] },
     accountant: { only: ['/', '/fees', '/online-payments', '/defaulters', '/fee-types', '/fee-structure', '/payroll', '/expenses', '/incomes',
         '/store', '/stock', '/suppliers', '/assets', '/messages', '/security'] },
     librarian: { only: ['/', '/books', '/library-issues', '/messages', '/security'] },
@@ -850,7 +850,7 @@ const Pages = {
             <td class="hide-sm"><input data-remark="${i}" value="${esc(r.remarks || '')}" placeholder="Optional" style="min-height:34px;padding:.35rem .55rem"></td></tr>`).join('')}
         </tbody></table></div>
         <div class="sticky-bar"><span id="attCounts" class="grow"></span>
-            <label class="check"><input type="checkbox" id="notify"> SMS parents of absent students</label>
+            <label class="check"><input type="checkbox" id="notify" ${App.school.notify_absent ? 'checked' : ''}> Message parents of absent students</label>
             <button class="btn" id="saveAtt" data-busy="Saving…">${icon('check')} Save attendance</button></div></div>`;
         const paint = () => {
             $('#attCounts', view).innerHTML = STAT.map(([k]) => badge(k, `${fmt.cap(k)}: ${state.filter((r) => r.status === k).length}`)).join(' ');
@@ -1597,16 +1597,16 @@ M.notices = Crud.page({
 });
 M.smsLogs = Crud.page({
     endpoint: '/sms/logs', title: 'SMS / WhatsApp log', singular: 'message', search: 'Number or text', icon: 'send', canDelete: false,
-    filters: [{ name: 'channel', label: 'Channel', options: ['sms', 'whatsapp'] }, { name: 'status', label: 'Status', options: ['logged', 'sent', 'failed', 'blocked'] }],
+    filters: [{ name: 'channel', label: 'Channel', options: ['sms', 'whatsapp'] }, { name: 'status', label: 'Status', options: ['queued', 'sent', 'failed', 'logged', 'blocked'] }],
     toolbar: [{ label: 'Send SMS / WhatsApp', icon: 'send', run: () => smsForm() }],
-    intro: 'Every SMS and WhatsApp message your school sends, with its status. Messages use your SMS balance; failed ones are not charged.',
-    columns: [{ label: 'Time', cls: 'nowrap', render: (r) => fmt.datetime(r.created_at) }, { label: 'To', key: 'to' }, { label: 'Channel', render: (r) => fmt.cap(r.channel) }, { label: 'Message', render: (r) => `<span class="clamp">${esc(r.message)}</span>` }, { label: 'Status', render: (r) => r.status === 'blocked' ? badge('unpaid', 'Not sent · limit reached') : (r.status === 'logged' ? badge('pending', 'Saved · not delivered') : badge(r.status === 'failed' ? 'unpaid' : 'paid', fmt.cap(r.status))) }],
+    intro: 'Every SMS and WhatsApp message your school sends, with its status. Messages use your SMS balance, except WhatsApp messages sent through your own account; failed ones are not charged.',
+    columns: [{ label: 'Time', cls: 'nowrap', render: (r) => fmt.datetime(r.created_at) }, { label: 'To', key: 'to' }, { label: 'Channel', render: (r) => fmt.cap(r.channel) }, { label: 'Message', render: (r) => `<span class="clamp">${esc(r.message)}</span>` }, { label: 'Status', render: (r) => r.status === 'blocked' ? badge('unpaid', 'Not sent · limit reached') : (['queued', 'sending'].includes(r.status) ? badge('pending', 'Waiting to be sent') : r.status === 'logged' ? badge('pending', 'Saved · not delivered') : badge(r.status === 'failed' ? 'unpaid' : 'paid', fmt.cap(r.status))) }],
 });
 async function smsForm(preset = {}) {
     const { form } = formModal({
         title: 'Send SMS / WhatsApp', submitText: 'Send',
         fields: await fieldsHtml([{ row: [{ name: 'audience', label: 'Send to', type: 'select', required: true, options: [{ id: 'all_parents', name: 'All parents' }, { id: 'class', name: 'Parents of a class' }, { id: 'section', name: 'Parents of a section' }, { id: 'teachers', name: 'All teachers' }, { id: 'custom', name: 'Custom numbers' }], value: preset.audience || 'all_parents', placeholder: '' },
-            { name: 'channel', label: 'Channel', type: 'select', options: ['sms', 'whatsapp', 'both'], value: 'sms', placeholder: '' }] },
+            { name: 'channel', label: 'Channel', type: 'select', options: ['sms', 'whatsapp', 'both'], value: App.school.channel || 'sms', placeholder: '' }] },
             F.classSel('school_class_id', false), F.sectionSel('section_id', false, 'Section'), { name: 'numbers', label: 'Numbers (comma separated)', attrs: 'placeholder="03001234567, 03211234567"' },
             { name: 'message', label: 'Message', type: 'textarea', rows: 4, required: true }]),
         onSubmit: async (v, _f, close) => {
@@ -1686,7 +1686,7 @@ Object.assign(Pages, {
         $('#csv', view).onclick = (e) => downloadOrToast(e.currentTarget, '/fees/defaulters', { school_class_id: q.class, export: 'csv' }, 'defaulters.csv');
         $('#remind', view).onclick = () => formModal({
             title: 'Send fee reminders', submitText: 'Send',
-            fields: `<p>Sends a reminder to the guardian of every defaulter${q.class ? ' in this class' : ''}.</p>${field('Channel', sel('channel', options(opt(['sms', 'whatsapp', 'both']), { selected: 'sms' })))}${field('Custom message (optional)', '<textarea name="message" rows="3" placeholder="Leave empty for the default message with the due amount"></textarea>')}`,
+            fields: `<p>Sends a reminder to the guardian of every defaulter${q.class ? ' in this class' : ''}.</p>${field('Channel', sel('channel', options(opt(['sms', 'whatsapp', 'both']), { selected: App.school.channel || 'sms' })))}${field('Custom message (optional)', '<textarea name="message" rows="3" placeholder="Leave empty for the default message with the due amount"></textarea>')}`,
             onSubmit: async (v, _f, close) => { toast((await API.post('/fees/send-reminders' + (q.class ? `?school_class_id=${q.class}` : ''), clean(v))).message); close(); },
         });
         const res = await API.get('/fees/defaulters', { school_class_id: q.class });
@@ -1866,7 +1866,7 @@ Object.assign(Pages, {
             ${field('Library fine per late day', inp('library_fine_per_day', s.library_fine_per_day, 'number'))}
             <h3 class="mt">Notifications & admissions</h3>
             ${field('Notification channel', sel('notification_channel', options(opt(['sms', 'whatsapp', 'both']), { selected: s.notification_channel })))}
-            <small class="muted">Messages go through the SMS / WhatsApp service run by AAS School Manager. If WhatsApp is not available, SMS is sent instead.</small>
+            <small class="muted">WhatsApp messages go through your own account when you connect one on the <a href="#/whatsapp">WhatsApp &amp; messages</a> page; otherwise through the service run by AAS School Manager. If WhatsApp is not available, SMS is sent instead.</small>
             <label class="check"><input type="checkbox" name="sms_on_absence" ${s.sms_on_absence === '1' ? 'checked' : ''}> Notify parents when a student is absent</label>
             <label class="check"><input type="checkbox" name="sms_on_payment" ${s.sms_on_payment === '1' ? 'checked' : ''}> Notify parents when a fee payment is received</label>
             <label class="check"><input type="checkbox" name="online_admission_open" ${s.online_admission_open === '1' ? 'checked' : ''}> Online admission form is open</label>
@@ -1878,7 +1878,7 @@ Object.assign(Pages, {
                 Object.entries(v).forEach(([k, x]) => fd.append(k, typeof x === 'boolean' ? (x ? '1' : '0') : (x ?? '')));
                 if (f.school_logo.files[0]) fd.append('school_logo', f.school_logo.files[0]);
                 await API.request('POST', '/settings', { body: fd });
-                toast('Settings saved.'); App.school.name = v.school_name; App.school.currency = v.currency;
+                toast('Settings saved.'); App.school.name = v.school_name; App.school.currency = v.currency; App.school.channel = v.notification_channel; App.school.notify_absent = v.sms_on_absence;
             } catch (err) { showErrors(f, err); }
         }); };
     },
@@ -2457,7 +2457,7 @@ const MODULE_INFO = {
     transport: ['Transport', ['/transport', '/vehicles']],
     hostel: ['Hostel', ['/hostels', '/hostel-rooms', '/hostel-residents']],
     inventory: ['Inventory & assets', ['/store', '/stock', '/suppliers', '/assets']],
-    sms: ['SMS / WhatsApp', ['/sms']],
+    sms: ['SMS / WhatsApp', ['/sms', '/whatsapp']],
     events: ['School calendar', ['/events', '/events-list']],
     remarks: ['Behaviour & remarks', ['/remarks']],
     online_tests: ['Online tests (quizzes & assignments)', ['/online-tests', '/online-tests/new']],
@@ -2472,7 +2472,8 @@ App.loadSchool = async function () {
         const me = await API.get('/me');
         App.tenant = me.school;
         const s = (await API.get('/settings')).data;
-        Object.assign(App.school, { name: s.school_name, address: s.school_address, phone: s.school_phone, logo_url: s.school_logo_url, currency: s.currency || 'PKR' });
+        Object.assign(App.school, { name: s.school_name, address: s.school_address, phone: s.school_phone, logo_url: s.school_logo_url, currency: s.currency || 'PKR',
+            channel: s.notification_channel || 'sms', notify_absent: s.sms_on_absence === '1' });
     } catch (e) { /* suspended / expired: pages will show the message */ }
     const off = new Set((App.tenant?.disabled_modules || []).flatMap((m) => MODULE_INFO[m]?.[1] || []));
     if (off.size) {
@@ -3529,7 +3530,7 @@ const SmsQ = {
         const tone = SmsQ.tone(b);
         if (!always && tone === 'ok') return;
         let text = b.unlimited ? `SMS: <b>no limit</b> · ${b.used} used`
-            : b.remaining === 0 ? `<b>Your SMS limit is used up</b> (${b.used} of ${b.limit}). No SMS / WhatsApp messages are being sent: attendance alerts and fee reminders are paused. Contact AAS School Manager to add more SMS.`
+            : b.remaining === 0 ? `<b>Your SMS limit is used up</b> (${b.used} of ${b.limit}). ${b.own_whatsapp ? 'SMS are paused; WhatsApp messages through your own account are still sent.' : 'No SMS / WhatsApp messages are being sent: attendance alerts and fee reminders are paused.'} Contact AAS School Manager to add more SMS.`
             : tone === 'warn' ? `<b>SMS balance is low:</b> only <b>${b.remaining}</b> of ${b.limit} left. Contact AAS School Manager to add more SMS.`
             : `SMS balance: <b>${b.remaining}</b> of ${b.limit} left`;
         const contact = esc(b.contact || 'Contact AAS School Manager');

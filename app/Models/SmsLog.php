@@ -9,4 +9,6 @@ class SmsLog extends Model
     use Concerns\BelongsToSchool;
 
     protected $guarded = ['id'];
+
+    protected $casts = ['meta' => 'array'];
 }

@@ -9,7 +9,7 @@ use App\Models\Setting;
 use App\Models\StaffAttendance;
 use App\Models\Student;
 use App\Models\Teacher;
-use App\Services\SmsService;
+use App\Services\ParentNotifier;
 use App\Support\CsvExport;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -53,7 +53,7 @@ class AttendanceController extends Controller
      * POST /attendance  { section_id, date, records: [{student_id, status, remarks}], notify_absent? }
      * Creates or updates attendance for the whole section in one call.
      */
-    public function store(Request $request, SmsService $sms): JsonResponse
+    public function store(Request $request, ParentNotifier $notifier): JsonResponse
     {
         $data = $request->validate([
             'section_id' => 'required|exists:sections,id',
@@ -63,6 +63,7 @@ class AttendanceController extends Controller
             'records.*.status' => 'required|in:'.implode(',', Attendance::STATUSES),
             'records.*.remarks' => 'nullable|string|max:255',
             'notify_absent' => 'nullable|boolean',
+            'channel' => 'nullable|in:sms,whatsapp,both',
         ]);
 
         $validIds = Student::inSection($data['section_id'])->pluck('id')->flip();
@@ -85,16 +86,7 @@ class AttendanceController extends Controller
         $notified = 0;
         if ($request->boolean('notify_absent', (bool) Setting::get('sms_on_absence'))) {
             $absentIds = $rows->where('status', 'absent')->pluck('student_id');
-            $students = Student::with('guardian:id,phone')->whereIn('id', $absentIds)->get();
-            $school = Setting::get('school_name');
-            foreach ($students as $student) {
-                $notified += $sms->send(
-                    $student->guardian?->phone,
-                    "Dear Parent, {$student->full_name} is absent from school today (".Carbon::parse($data['date'])->format('d-M-Y')."). - {$school}",
-                    $request->user()->id,
-                    $request->input('channel')
-                );
-            }
+            $notified = $notifier->absent($absentIds, $data['date'], $request->user()->id, $request->input('channel'));
         }
 
         return response()->json([

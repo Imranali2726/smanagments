@@ -8,11 +8,14 @@ use App\Models\FeePayment;
 use App\Models\Setting;
 use App\Models\Student;
 use App\Services\FeeService;
+use App\Services\MessageTemplates;
+use App\Services\ParentNotifier;
 use App\Services\SmsService;
 use App\Support\CsvExport;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -120,6 +123,7 @@ class FeeController extends Controller
             $request->user()->id,
             $data['notes'] ?? null,
         ));
+        ParentNotifier::later('voucher', [$invoice->id], $request->user()->id);
 
         return response()->json(['message' => 'Invoice created.', 'data' => $invoice->load('items', 'student:id,first_name,last_name,admission_no')], 201);
     }
@@ -199,13 +203,12 @@ class FeeController extends Controller
         });
 
         if ($request->boolean('notify', (bool) Setting::get('sms_on_payment'))) {
-            $invoice->load('student.guardian');
-            $currency = Setting::get('currency', 'PKR');
-            $this->sms->send(
-                $invoice->student->guardian?->phone,
-                "Received {$currency} ".number_format($payment->amount)." for {$invoice->student->full_name} (Invoice {$invoice->invoice_no}). Balance: {$currency} ".number_format($invoice->balance).'. Thank you. - '.Setting::get('school_name'),
-                $request->user()->id
-            );
+            $invoice->load('student.guardian', 'student.schoolClass', 'student.section');
+            [$text, $meta] = MessageTemplates::renderer('payment')(app(ParentNotifier::class)->studentVars($invoice->student) + [
+                'fee_amount' => number_format($payment->amount), 'balance' => number_format($invoice->balance),
+                'invoice_no' => $invoice->invoice_no, 'receipt_no' => $payment->fresh()->receipt_no,
+            ]);
+            $this->sms->send($invoice->student->guardian?->phone, $text, $request->user()->id, null, 'payment', "payment:{$payment->id}", $meta);
         }
 
         return response()->json([
@@ -300,9 +303,9 @@ class FeeController extends Controller
             ->when($request->query('school_class_id'), fn ($q, $v) => $q->where('students.school_class_id', $v))
             ->when($request->query('section_id'), fn ($q, $v) => $q->where('students.section_id', $v))
             ->groupBy('fee_invoices.student_id')
-            ->selectRaw('fee_invoices.student_id, COUNT(*) as invoices, SUM(fee_invoices.total - fee_invoices.paid) as balance, MIN(fee_invoices.due_date) as oldest_due_date')
-            ->havingRaw('SUM(fee_invoices.total - fee_invoices.paid) >= ?', [(float) $request->query('min_balance', 1)])
-            ->orderByDesc('balance')
+            ->selectRaw('fee_invoices.student_id, COUNT(*) as invoices, SUM(fee_invoices.total - fee_invoices.paid) as balance_due, MIN(fee_invoices.due_date) as oldest_due_date')
+            ->havingRaw('SUM(fee_invoices.total - fee_invoices.paid) >= CAST(? AS DECIMAL(12,2))', [(float) $request->query('min_balance', 1)])
+            ->orderByDesc('balance_due')
             ->get();
 
         $students = Student::with('schoolClass:id,name', 'section:id,name', 'guardian:id,name,phone')
@@ -311,7 +314,7 @@ class FeeController extends Controller
         $data = $rows->map(fn ($r) => [
             'student' => $students->get($r->student_id),
             'invoices' => (int) $r->invoices,
-            'balance' => round((float) $r->balance, 2),
+            'balance' => round((float) $r->balance_due, 2),
             'oldest_due_date' => $r->oldest_due_date,
         ]);
 
@@ -331,22 +334,23 @@ class FeeController extends Controller
         return response()->json(['total_due' => round($data->sum('balance'), 2), 'count' => $data->count(), 'data' => $data]);
     }
 
-    /** POST /fees/send-reminders { school_class_id?, section_id?, message? } */
+    /** POST /fees/send-reminders { school_class_id?, section_id?, message? (may use {placeholders}), channel? } */
     public function sendReminders(Request $request): JsonResponse
     {
         $request->validate(['message' => 'nullable|string|max:500', 'channel' => 'nullable|in:sms,whatsapp,both']);
         $request->query->remove('export');
         $defaulters = collect($this->defaulters($request)->getData(true)['data']);
-        $currency = Setting::get('currency', 'PKR');
-        $school = Setting::get('school_name');
+        $render = MessageTemplates::renderer('reminder', $request->input('message'));
         $sent = 0;
 
         foreach ($defaulters as $row) {
-            $phone = $row['student']['guardian']['phone'] ?? null;
-            $name = trim($row['student']['first_name'].' '.($row['student']['last_name'] ?? ''));
-            $message = $request->input('message')
-                ?: "Dear Parent, fee of {$currency} ".number_format($row['balance'])." is outstanding for {$name}. Kindly pay at the earliest. - {$school}";
-            $sent += $this->sms->send($phone, $message, $request->user()->id, $request->input('channel'));
+            $student = $row['student'];
+            [$text, $meta] = $render([
+                'student_name' => $student['full_name'], 'parent_name' => $student['guardian']['name'] ?? '', 'admission_no' => $student['admission_no'],
+                'class_name' => $student['school_class']['name'] ?? '', 'section_name' => $student['section']['name'] ?? '',
+                'fee_amount' => number_format($row['balance']), 'due_date' => Carbon::parse($row['oldest_due_date'])->format('d-M-Y'),
+            ]);
+            $sent += $this->sms->send($student['guardian']['phone'] ?? null, $text, $request->user()->id, $request->input('channel'), 'reminder', null, $meta);
         }
 
         return response()->json(['message' => "{$sent} reminder(s) sent."]);

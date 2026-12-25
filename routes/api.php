@@ -48,6 +48,7 @@ use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\ResultController;
 use App\Http\Controllers\Api\SchoolClassController;
 use App\Http\Controllers\Api\SectionController;
+use App\Http\Controllers\Api\SchoolWhatsappController;
 use App\Http\Controllers\Api\SettingController;
 use App\Http\Controllers\Api\SmsController;
 use App\Http\Controllers\Api\StudentController;
@@ -167,6 +168,12 @@ Route::middleware(['auth:sanctum', 'tenant.user'])->group(function () {
     Route::middleware('role:admin,!principal')->group(function () {
         Route::put('/settings', [SettingController::class, 'update']);
         Route::post('/settings', [SettingController::class, 'update']); // for multipart (logo upload)
+        // The school's own WhatsApp account and message texts
+        Route::get('/sms/whatsapp', [SchoolWhatsappController::class, 'show']);
+        Route::put('/sms/whatsapp', [SchoolWhatsappController::class, 'update']);
+        Route::delete('/sms/whatsapp', [SchoolWhatsappController::class, 'destroy']);
+        Route::post('/sms/whatsapp/test', [SchoolWhatsappController::class, 'test'])->middleware('throttle:10,1');
+        Route::put('/sms/templates', [SchoolWhatsappController::class, 'templates']);
         Route::post('/users/{user}/reset-two-factor', [TwoFactorController::class, 'resetForUser']);
         Route::get('/website', [WebsiteController::class, 'show']);
         Route::put('/website', [WebsiteController::class, 'update']);

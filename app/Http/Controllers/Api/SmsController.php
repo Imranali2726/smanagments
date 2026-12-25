@@ -41,12 +41,17 @@ class SmsController extends Controller
             'custom' => $data['numbers'],
         };
 
+        $own = (bool) $sms->ownWhatsapp();
+        $onlyOwn = $own && $sms->channels($data['channel'] ?? \App\Models\Setting::get('notification_channel', 'sms')) === ['whatsapp'];
         $balance = SmsQuota::balance(Tenant::school());
-        abort_if($balance['remaining'] === 0, 422, 'Your SMS limit is used up, so the message was not sent. To add more SMS, '.lcfirst(\App\Services\PlatformServices::contactLine()).'.');
+        abort_if(! $onlyOwn && $balance['remaining'] === 0, 422, 'Your SMS limit is used up, so the message was not sent. To add more SMS, '.lcfirst(\App\Services\PlatformServices::contactLine()).'.');
 
         $count = $sms->send($numbers, $data['message'], $request->user()->id, $data['channel'] ?? null);
-        $live = \App\Services\PlatformServices::smsLive() || \App\Services\PlatformServices::whatsappLive();
+        $live = $own || \App\Services\PlatformServices::smsLive() || \App\Services\PlatformServices::whatsappLive();
         $msg = $live ? "Sent to {$count} number(s)." : "Saved {$count} message(s), but they were NOT delivered: the SMS service is not set up yet. ".\App\Services\PlatformServices::contactLine().'.';
+        if ($sms->queued) {
+            $msg = "{$sms->queued} message(s) are being sent in the background. See the log for their status.";
+        }
         if ($sms->failed) {
             $msg .= " {$sms->failed} message(s) failed at the SMS gateway (see the log below). They were not charged.";
         }
@@ -54,14 +59,17 @@ class SmsController extends Controller
             $msg .= " {$sms->blocked} message(s) were not sent because your SMS limit is used up.";
         }
 
-        return response()->json(['message' => $msg, 'sent' => $count, 'blocked' => $sms->blocked, 'failed' => $sms->failed, 'balance' => SmsQuota::balance(Tenant::school()?->refresh())]);
+        return response()->json(['message' => $msg, 'sent' => $count, 'blocked' => $sms->blocked, 'failed' => $sms->failed, 'queued' => $sms->queued, 'balance' => SmsQuota::balance(Tenant::school()?->refresh())]);
     }
 
     /** GET /sms/balance */
-    public function balance(): JsonResponse
+    public function balance(SmsService $sms): JsonResponse
     {
+        $own = (bool) $sms->ownWhatsapp();
+
         return response()->json(SmsQuota::balance(Tenant::school()?->refresh()) + [
-            'gateway' => ['sms' => \App\Services\PlatformServices::smsLive(), 'whatsapp' => \App\Services\PlatformServices::whatsappLive()],
+            'gateway' => ['sms' => \App\Services\PlatformServices::smsLive(), 'whatsapp' => $own || \App\Services\PlatformServices::whatsappLive()],
+            'own_whatsapp' => $own,
             'contact' => \App\Services\PlatformServices::contactLine(),
         ]);
     }

@@ -24,6 +24,11 @@ class Setting extends Model
         'library_issue_days' => '14',
         'sms_on_absence' => '0',
         'sms_on_payment' => '0',
+        'sms_on_voucher' => '0',
+        'sms_on_result' => '0',
+        'sms_on_notice' => '0',
+        'sms_on_overdue' => '0',
+        'overdue_reminder_days' => '1,7,15',   // days after the due date
         'notification_channel' => 'sms',  // sms | whatsapp | both
         'online_admission_open' => '1',
         'admission_fee_type' => 'Admission Fee',

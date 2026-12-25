@@ -58,7 +58,7 @@ class PlatformServices
                 'phone_number_id' => (string) config('services.whatsapp.phone_number_id'),
                 'template' => (string) config('services.whatsapp.template'),
                 'language' => (string) config('services.whatsapp.language', 'en'),
-                'version' => (string) config('services.whatsapp.version', 'v21.0'),
+                'version' => (string) config('services.whatsapp.version', 'v25.0'),
             ],
             'mail' => [
                 'enabled' => false,

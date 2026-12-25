@@ -120,6 +120,8 @@ class FeeService
             }
         });
 
+        ParentNotifier::later('voucher', $ids, $options['created_by'] ?? null);
+
         return ['created' => $created, 'skipped' => $skipped, 'invoice_ids' => $ids];
     }
 

@@ -7,8 +7,9 @@ use App\Models\FeeInvoice;
 use App\Models\FeePayment;
 use App\Models\PaymentMethod;
 use App\Models\PaymentSubmission;
-use App\Models\Setting;
 use App\Models\Student;
+use App\Services\MessageTemplates;
+use App\Services\ParentNotifier;
 use App\Services\SmsService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -104,10 +105,12 @@ class PaymentSubmissionController extends Controller
             return $payment;
         });
 
-        $submission->load('student.guardian', 'invoice');
-        $sms->send($submission->student->guardian?->phone,
-            'Payment of '.Setting::get('currency', 'PKR').' '.number_format($payment->amount)." for {$submission->student->full_name} has been verified. Receipt: ".$payment->fresh()->receipt_no.'. - '.Setting::get('school_name'),
-            $request->user()->id);
+        $submission->load('student.guardian', 'student.schoolClass', 'student.section', 'invoice');
+        [$text, $meta] = MessageTemplates::renderer('payment')(app(ParentNotifier::class)->studentVars($submission->student) + [
+            'fee_amount' => number_format($payment->amount), 'balance' => number_format($submission->invoice->balance),
+            'invoice_no' => $submission->invoice->invoice_no, 'receipt_no' => $payment->fresh()->receipt_no,
+        ]);
+        $sms->send($submission->student->guardian?->phone, $text, $request->user()->id, null, 'payment', "payment:{$payment->id}", $meta);
 
         return response()->json(['message' => 'Payment approved and posted.', 'receipt' => $payment->fresh()]);
     }

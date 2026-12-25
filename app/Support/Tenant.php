@@ -21,6 +21,7 @@ class Tenant
         'payment_methods', 'payment_submissions', 'admission_enquiries', 'visitors', 'phone_calls', 'postal_records',
         'complaints', 'leave_types', 'leave_requests', 'messages', 'suppliers', 'inventory_items', 'stock_movements',
         'assets', 'hostels', 'hostel_rooms', 'hostel_allocations', 'events', 'student_remarks',
+        'whatsapp_accounts', 'message_templates',
         'enrollments', 'online_tests', 'online_test_questions', 'online_test_attempts',
     ];
 
@@ -50,6 +51,18 @@ class Tenant
     {
         static::$school = $school;
         Setting::flush();
+    }
+
+    /** Run some work inside one school (queue jobs, scheduled commands), then go back to the current one. */
+    public static function run(?School $school, callable $work): mixed
+    {
+        $before = static::$school;
+        static::set($school);
+        try {
+            return $work();
+        } finally {
+            static::set($before);
+        }
     }
 
     public static function school(): ?School

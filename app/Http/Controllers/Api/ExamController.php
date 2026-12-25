@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Models\AcademicSession;
 use App\Models\Exam;
+use App\Services\ParentNotifier;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 
@@ -38,5 +39,13 @@ class ExamController extends CrudController
         }
 
         return $data;
+    }
+
+    /** Message the parents when the result is published. */
+    protected function afterSave(Model $item, Request $request, bool $created): void
+    {
+        if ($item->is_published && ($created || $item->wasChanged('is_published'))) {
+            ParentNotifier::later('result', [$item->id], $request->user()->id);
+        }
     }
 }

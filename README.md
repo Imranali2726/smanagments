@@ -250,7 +250,10 @@ Staff profiles (teaching and non-teaching) live in `/teachers` with `staff_type`
 `settings.notification_channel` sets the default channel: `sms`, `whatsapp` or `both`. Most send actions also accept a `channel` parameter to override it. Every message is stored in `sms_logs`.
 
 - **SMS:** `SMS_DRIVER=http` plus `SMS_API_URL`, `SMS_API_KEY` and `SMS_SENDER_ID`. Adapt `sendSms()` in `app/Services/SmsService.php` to your provider's field names. Urdu messages are flagged as unicode.
-- **WhatsApp:** `WHATSAPP_DRIVER=cloud` plus `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID` (Meta WhatsApp Cloud API). Meta only allows free-form text within 24 hours of the parent's last message. To send outside that window, set `WHATSAPP_TEMPLATE` to an approved template with one body variable.
+- **WhatsApp, per school:** the school admin connects the school's own account under **WhatsApp & messages** (`/sms/whatsapp`): Meta Cloud API, or any gateway with an API URL, instance ID, token and sender number. The token is encrypted with `APP_KEY` and never returned. Messages through it do not use the SMS quota.
+- **Message texts:** `PUT /sms/templates` stores each school's text per event with placeholders such as `{student_name}`, `{fee_amount}` and `{date}` (list in `app/Services/MessageTemplates.php`).
+- **Queue:** each message is one `DeliverMessage` job. Set `QUEUE_CONNECTION=database` and run `php artisan schedule:run` every minute from cron; the schedule runs the worker. `messages:daily` (10:00) sends notices dated today and overdue reminders.
+- **WhatsApp, platform default:** `WHATSAPP_DRIVER=cloud` plus `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID` (Meta WhatsApp Cloud API). Meta only allows free-form text within 24 hours of the parent's last message. To send outside that window, set `WHATSAPP_TEMPLATE` to an approved template with one body variable.
 - With the `log` drivers (the default), nothing is sent. Messages are only stored, so you can test safely.
 
 ## 7. Online fee payment

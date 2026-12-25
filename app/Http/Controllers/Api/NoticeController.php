@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\Notice;
+use App\Services\ParentNotifier;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -42,6 +43,14 @@ class NoticeController extends CrudController
         }
 
         return $data;
+    }
+
+    /** Message the parents when a notice goes live (a future date is picked up by messages:daily). */
+    protected function afterSave(Model $item, Request $request, bool $created): void
+    {
+        if ($created || $item->wasChanged(['is_published', 'publish_date'])) {
+            ParentNotifier::later('notice', [$item->id], $request->user()->id);
+        }
     }
 
     /** Notice board for the logged-in user (any role). */
