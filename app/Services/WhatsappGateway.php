@@ -58,6 +58,29 @@ class WhatsappGateway
         return $this->call($w['token'], fn () => Http::timeout(20)->connectTimeout(10)->withToken($w['token'])->post($url, $payload));
     }
 
+    /**
+     * Ask Meta whose number an ID is, before it is saved. Returns [state, detail]:
+     * ok (detail: "+92 3xx ..., Name") | bad_id | bad_token | unknown (Meta gave no clear answer).
+     */
+    public function checkCloudNumber(string $token, string $id, ?string $version = null): array
+    {
+        $url = 'https://graph.facebook.com/'.($version ?: 'v25.0').'/'.rawurlencode($id);
+        try {
+            $res = Http::timeout(15)->connectTimeout(8)->withToken($token)->get($url, ['fields' => 'display_phone_number,verified_name']);
+        } catch (Throwable $e) {
+            return ['unknown', ''];
+        }
+        if ($res->successful() && $res->json('display_phone_number')) {
+            return ['ok', implode(', ', array_filter([$res->json('display_phone_number'), $res->json('verified_name')]))];
+        }
+
+        return match ((int) $res->json('error.code')) {
+            100 => ['bad_id', ''],
+            190 => ['bad_token', ''],
+            default => ['unknown', ''],
+        };
+    }
+
     /** Any other gateway that takes an HTTP request (API URL + instance ID + token + sender number). */
     protected function http(WhatsappAccount $a, string $number, string $message): array
     {

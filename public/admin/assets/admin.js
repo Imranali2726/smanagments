@@ -3688,7 +3688,7 @@ const Services = {
             <p class="muted">Used when a school chooses WhatsApp (or both) in its settings. If WhatsApp is not set up, those schools get SMS instead. Outside 24 hours of the parent's last message, Meta only delivers an approved template.</p>
             ${Services.f('Status', `<select name="driver">${o([['log', 'Off'], ['cloud', 'Live: Meta Cloud API']], w.driver)}</select>`)}
             ${Services.secret('token', 'Access token', w.token_set, 'A permanent system-user token from Meta Business settings.')}
-            <div class="form-row">${Services.f('Phone number ID', inp('phone_number_id', w.phone_number_id))}${Services.f('API version', inp('version', w.version))}</div>
+            <div class="form-row">${Services.f('Phone number ID', inp('phone_number_id', w.phone_number_id, 'text', 'inputmode="numeric"'), 'From Meta: WhatsApp > API Setup. Not the system user, app or account ID. It is checked with Meta when you save.')}${Services.f('API version', inp('version', w.version))}</div>
             <div class="form-row">${Services.f('Template name', inp('template', w.template, 'text', 'placeholder="optional"'), 'Approved template with one body variable {{1}}.')}${Services.f('Template language', inp('language', w.language))}</div>
             <div class="flex mt" style="gap:.5rem;flex-wrap:wrap"><button class="btn">Save WhatsApp</button><button type="button" class="btn secondary" data-test="whatsapp">${icon('send')} Send test message</button></div>
         </div></form>

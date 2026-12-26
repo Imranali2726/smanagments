@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Services\PlatformServices;
 use App\Services\SmsService;
+use App\Services\WhatsappGateway;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 /**
@@ -39,11 +41,12 @@ class PlatformServiceController extends Controller
     {
         abort_unless(in_array($section, PlatformServices::SECTIONS, true), 404);
         $data = $request->validate($this->rules($section));
+        $note = $section === 'whatsapp' ? $this->checkWhatsapp($data) : '';
         PlatformServices::save($section, $data);
 
         $label = ['sms' => 'SMS gateway', 'whatsapp' => 'WhatsApp', 'mail' => 'Email', 'support' => 'Support contact', 'ai' => 'AI'][$section];
 
-        return response()->json(['message' => "{$label} settings saved.", 'settings' => PlatformServices::forView($section)]);
+        return response()->json(['message' => "{$label} settings saved.{$note}", 'settings' => PlatformServices::forView($section)]);
     }
 
     /** POST /platform/services/{section}/test  { to } — nothing is charged to any school. */
@@ -89,6 +92,26 @@ class PlatformServiceController extends Controller
         return response()->json(['message' => $msg, 'ok' => $status === 'sent', 'status' => $status, 'response' => $response]);
     }
 
+    /**
+     * A wrong ID (e.g. the system user's or the account's) stops every school on the common number,
+     * so Meta is asked first. When Meta gives no clear answer the settings are saved with a note.
+     */
+    protected function checkWhatsapp(array $data): string
+    {
+        $token = ! empty($data['clear_token']) ? '' : (($data['token'] ?? null) ?: PlatformServices::get('whatsapp')['token']);
+        if ($data['driver'] !== 'cloud' || $token === '') {
+            return '';
+        }
+        [$state, $detail] = app(WhatsappGateway::class)->checkCloudNumber($token, $data['phone_number_id'], $data['version'] ?? null);
+
+        return match ($state) {
+            'ok' => " Connected number: {$detail}.",
+            'bad_id' => throw ValidationException::withMessages(['phone_number_id' => 'Not saved. Meta does not know this as a Phone number ID, or the token has no access to it. Copy the "Phone number ID" from Meta: WhatsApp > API Setup, not the system user, app or account ID.']),
+            'bad_token' => throw ValidationException::withMessages(['token' => 'Not saved. Meta refused the access token: it is wrong, expired or revoked.']),
+            default => ' Meta could not be reached to check the number: please send a test message.',
+        };
+    }
+
     protected function rules(string $section): array
     {
         return match ($section) {
@@ -118,10 +141,10 @@ class PlatformServiceController extends Controller
             'whatsapp' => [
                 'driver' => 'required|in:log,cloud',
                 'token' => 'nullable|string|max:1000',
-                'phone_number_id' => 'required_if:driver,cloud|nullable|string|max:40',
+                'phone_number_id' => 'required_if:driver,cloud|nullable|string|max:40|regex:/^\d+$/',
                 'template' => 'nullable|string|max:100',
                 'language' => 'nullable|string|max:10',
-                'version' => 'nullable|string|max:10',
+                'version' => 'nullable|string|max:10|regex:/^v\d+\.\d+$/',
                 'clear_token' => 'nullable|boolean',
             ],
             'mail' => [

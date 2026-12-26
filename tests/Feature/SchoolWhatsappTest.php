@@ -357,6 +357,42 @@ class SchoolWhatsappTest extends TestCase
 
     /* ---------- templates and triggers ---------- */
 
+    public function test_wrong_phone_number_id_or_token_is_not_saved(): void
+    {
+        PlatformServices::save('whatsapp', ['driver' => 'cloud', 'token' => 'platform-token', 'phone_number_id' => '111']);
+        $this->asSuper();
+        $save = fn (array $over = []) => $this->putJson('/api/platform/services/whatsapp', $over + ['driver' => 'cloud', 'token' => null, 'phone_number_id' => '222', 'version' => 'v25.0']);
+        $saved = function () {
+            PlatformServices::flush();
+
+            return PlatformServices::get('whatsapp');
+        };
+
+        Http::fakeSequence()
+            ->push(['error' => ['message' => '(#100) Tried accessing nonexisting field (display_phone_number)', 'code' => 100]], 400)
+            ->push(['error' => ['message' => 'Invalid OAuth access token', 'code' => 190]], 401)
+            ->push(['display_phone_number' => '+92 314 0000000', 'verified_name' => 'AAS', 'id' => '222'])
+            ->push('busy', 503);
+
+        $save()->assertJsonValidationErrors('phone_number_id');
+        $save(['token' => 'new-token'])->assertJsonValidationErrors('token');
+        $this->assertSame(['111', 'platform-token'], [$saved()['phone_number_id'], $saved()['token']]);
+
+        $res = $save()->assertOk();
+        $this->assertStringContainsString('+92 314 0000000', $res->json('message'));
+        $this->assertStringNotContainsString('platform-token', $res->getContent());
+        $this->assertSame(['222', 'platform-token'], [$saved()['phone_number_id'], $saved()['token']]);
+        Http::assertSent(fn (Request $r) => str_starts_with($r->url(), 'https://graph.facebook.com/v25.0/222?') && $r->hasHeader('Authorization', 'Bearer platform-token'));
+
+        // Meta is down: the save still works and asks for a test message. Off is never checked.
+        $this->assertStringContainsString('test message', $save(['phone_number_id' => '333'])->assertOk()->json('message'));
+        $save(['driver' => 'log'])->assertOk();
+        Http::assertSentCount(4);
+
+        $save(['phone_number_id' => '03144893548 '.'x'])->assertJsonValidationErrors('phone_number_id');
+        $save(['version' => '../me'])->assertJsonValidationErrors('version');
+    }
+
     public function test_absent_alert_uses_the_schools_text_and_is_not_repeated(): void
     {
         $this->connect($this->a, 'secret-A');
