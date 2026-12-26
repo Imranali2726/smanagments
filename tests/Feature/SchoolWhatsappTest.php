@@ -467,6 +467,77 @@ class SchoolWhatsappTest extends TestCase
         $this->assertSame(2, $this->sentCount('notice'));   // the notice dated "tomorrow"
     }
 
+    public function test_records_from_before_the_switch_on_never_message_anyone(): void
+    {
+        $this->travelTo('2027-01-05 11:00:00');
+        $this->commonNumber();
+        $ali = $this->student($this->a, 'Ali', '03001234567');
+        foreach (['absent', 'voucher', 'reminder', 'payment', 'result', 'notice'] as $e) {
+            $this->saveTemplate($e, null);
+        }
+        Tenant::set($this->a);
+        Setting::put('notification_channel', 'whatsapp');
+        $invoice = fn (string $due) => FeeInvoice::create(['student_id' => $ali->id, 'month' => substr($due, 0, 7), 'issue_date' => '2026-12-01', 'due_date' => $due,
+            'subtotal' => 1000, 'total' => 1000, 'paid' => 0, 'status' => 'unpaid'])->items()->create(['description' => 'Fee', 'amount' => 1000])->invoice;
+        $old = $invoice('2027-01-04');
+        $oldExam = Exam::create(['name' => 'Old', 'start_date' => '2026-12-01', 'end_date' => '2026-12-10', 'is_published' => false]);
+        $newExam = Exam::create(['name' => 'New', 'start_date' => '2027-01-02', 'end_date' => '2027-01-08', 'is_published' => false]);
+        $subject = Subject::create(['name' => 'Math', 'code' => 'MTH']);
+        foreach ([$oldExam, $newExam] as $x) {
+            Mark::create(['exam_id' => $x->id, 'student_id' => $ali->id, 'subject_id' => $subject->id, 'total_marks' => 100, 'obtained_marks' => 86]);
+        }
+        $submit = fn ($i) => \App\Models\PaymentSubmission::create(['fee_invoice_id' => $i->id, 'student_id' => $ali->id, 'amount' => 100, 'method' => 'online', 'paid_on' => today()->toDateString(), 'status' => 'pending']);
+        $oldSubmission = $submit($old);
+        $this->postJson('/api/attendance', $this->absent($ali))->assertOk();   // held while the school was off
+        Http::assertNothingSent();
+
+        $this->travelTo('2027-01-06 09:00:00');
+        $this->allow($this->a, null);
+        $this->login($this->a);
+
+        // Old records, worked on after the switch-on.
+        $this->postJson('/api/attendance', ['date' => '2027-01-05'] + $this->absent($ali))->assertOk()->assertJsonPath('sms_sent', 0);
+        $this->postJson("/api/fee-invoices/{$old->id}/payments", ['amount' => 100, 'method' => 'cash', 'paid_on' => '2027-01-05', 'notify' => true])->assertCreated();
+        $this->postJson("/api/payment-submissions/{$oldSubmission->id}/approve")->assertOk();
+        $custom = ['student_id' => $ali->id, 'due_date' => '2026-12-10', 'items' => [['description' => 'Fee', 'amount' => 10]]];
+        $this->postJson('/api/fee-invoices', $custom + ['month' => '2026-12'])->assertCreated();
+        $this->putJson("/api/exams/{$oldExam->id}", ['is_published' => true])->assertOk();
+        $this->postJson('/api/notices', ['title' => 'Old', 'body' => 'x', 'audience' => 'all', 'publish_date' => '2027-01-05'])->assertCreated();
+        foreach ([1, 7, 15] as $d) {   // the days on which the old invoice would be reminded
+            $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-04 10:00:00')->addDays($d + ($d === 1 ? 1 : 0)));
+            Artisan::call('messages:daily');
+        }
+        Http::assertNothingSent();
+
+        // New events do go out.
+        $this->travelTo('2027-01-20 09:00:00');
+        Tenant::set($this->a->fresh());
+        $new = $invoice('2027-01-19');
+        $this->postJson('/api/attendance', $this->absent($ali))->assertJsonPath('sms_sent', 1);
+        $this->postJson("/api/fee-invoices/{$new->id}/payments", ['amount' => 100, 'method' => 'cash'])->assertCreated();
+        $this->postJson('/api/payment-submissions/'.$submit($new)->id.'/approve')->assertOk();
+        $this->postJson('/api/fee-invoices', ['month' => '2027-01', 'due_date' => '2027-01-30'] + $custom)->assertCreated();
+        $this->putJson("/api/exams/{$newExam->id}", ['is_published' => true])->assertOk();
+        $this->postJson('/api/notices', ['title' => 'New', 'body' => 'x', 'audience' => 'all'])->assertCreated();
+        Artisan::call('messages:daily');
+        $this->assertSame([1, 2, 1, 1, 1, 1], array_map(fn ($e) => $this->sentCount($e), ['absent', 'payment', 'voucher', 'result', 'notice', 'reminder']));
+        $this->assertStringContainsString('PKR 800', SmsLog::withoutGlobalScopes()->where('event', 'reminder')->value('message'));   // only the new invoice
+    }
+
+    public function test_an_automatic_message_stuck_for_more_than_a_day_is_not_sent(): void
+    {
+        $this->commonNumber();
+        $this->allow($this->a, 5);
+        Queue::fake();
+        Tenant::set($this->a->fresh());
+        app(SmsService::class)->send('03001234567', 'Absent', null, 'whatsapp', 'absent', 'absent:1');
+        $this->travel(25)->hours();
+        $log = SmsLog::withoutGlobalScopes()->first();
+        (new DeliverMessage($log->id, $this->a->id))->handle(app(SmsService::class));
+        Http::assertNothingSent();
+        $this->assertSame('blocked', $log->fresh()->status);
+    }
+
     public function test_nothing_new_is_sent_until_the_school_switches_it_on(): void
     {
         $this->connect($this->a, 'secret-A');
@@ -480,6 +551,7 @@ class SchoolWhatsappTest extends TestCase
     {
         $this->connect($this->a, 'secret-A', 'inst-A');
         $this->connect($this->b, 'secret-B', 'inst-B');
+        WhatsappAccount::withoutGlobalScopes()->update(['created_at' => now()->subYear()]);
         $this->saveTemplate('reminder', null);   // school A only
         foreach ([$this->a, $this->b] as $s) {
             $st = $this->student($s, 'Ali', '03001234567');

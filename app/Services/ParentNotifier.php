@@ -18,6 +18,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Automatic messages to parents of the current school. Every message has a "ref", so running
  * the same trigger again (attendance saved twice, a retried job) does not message a parent twice.
+ * Only new events are sent: records entered for an earlier date, and records from before the day
+ * WhatsApp was switched on for the school (SmsService::whatsappSince), never message anyone.
  */
 class ParentNotifier
 {
@@ -40,11 +42,14 @@ class ParentNotifier
         }
     }
 
-    /** @return int number of parents messaged */
+    /** Absent today. Attendance entered or corrected for an earlier day sends nothing. @return int number of parents messaged */
     public function absent(Collection $studentIds, string $date, ?int $sentBy, ?string $channel = null): int
     {
-        $render = MessageTemplates::renderer('absent');
         $day = Carbon::parse($date);
+        if (! $day->isToday()) {
+            return 0;
+        }
+        $render = MessageTemplates::renderer('absent');
         $n = 0;
         foreach ($this->students($studentIds) as $s) {
             [$text, $meta] = $render($this->studentVars($s) + ['date' => $day->format('d-M-Y')]);
@@ -54,12 +59,12 @@ class ParentNotifier
         return $n;
     }
 
-    /** New fee invoices. */
+    /** New fee invoices, except those entered for an earlier month. */
     public function voucher(array $invoiceIds, ?int $sentBy = null): int
     {
         $render = MessageTemplates::renderer('voucher');
         $n = 0;
-        $invoices = FeeInvoice::outstanding()->with('student.guardian', 'student.schoolClass:id,name', 'student.section:id,name')->whereIn('id', $invoiceIds)->get();
+        $invoices = FeeInvoice::outstanding()->with('student.guardian', 'student.schoolClass:id,name', 'student.section:id,name')->whereIn('id', $invoiceIds)->where('month', '>=', now()->format('Y-m'))->get();
         foreach ($invoices as $i) {
             if (! $i->student) {
                 continue;
@@ -74,12 +79,16 @@ class ParentNotifier
         return $n;
     }
 
-    /** Published exams: one message per student who has marks. */
+    /** Published exams: one message per student who has marks. Not for exams held before WhatsApp was switched on. */
     public function result(array $examIds, ?int $sentBy = null): int
     {
         $render = MessageTemplates::renderer('result');
+        $since = $this->sms->whatsappSince();
         $n = 0;
         foreach (Exam::where('is_published', true)->whereIn('id', $examIds)->get() as $exam) {
+            if ($since && Carbon::parse($exam->end_date ?? $exam->start_date ?? $exam->created_at)->toDateString() < $since) {
+                continue;
+            }
             $students = $this->students(Mark::where('exam_id', $exam->id)->distinct()->pluck('student_id'));
             foreach ($students->groupBy('section_id') as $sectionId => $group) {
                 $rows = $this->results->sectionResult($exam, (int) $sectionId);
@@ -123,7 +132,10 @@ class ParentNotifier
             ->where(fn ($q) => $q->whereNull('expiry_date')->orWhereDate('expiry_date', '>=', today()));
     }
 
-    /** Daily run (messages:daily): notices dated today, and overdue fees on the chosen days after the due date. */
+    /**
+     * Daily run (messages:daily): notices dated today, and overdue fees on the chosen days after the due date.
+     * Fees that were due before WhatsApp was switched on are left out, also from the amount.
+     */
     public function daily(): void
     {
         self::later('notice', $this->dueNotices()->whereDate('publish_date', today())->pluck('id')->all());
@@ -133,7 +145,9 @@ class ParentNotifier
         }
         $days = array_map('intval', explode(',', (string) Setting::get('overdue_reminder_days')));
         $render = MessageTemplates::renderer('reminder');
+        $since = $this->sms->whatsappSince();
         $overdue = FeeInvoice::outstanding()->whereDate('due_date', '<', today())
+            ->when($since, fn ($q) => $q->whereDate('due_date', '>=', $since))
             ->whereHas('student', fn ($q) => $q->active())
             ->with('student.guardian', 'student.schoolClass:id,name', 'student.section:id,name')->get()->groupBy('student_id');
         foreach ($overdue as $studentId => $invoices) {

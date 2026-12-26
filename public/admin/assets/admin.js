@@ -850,7 +850,7 @@ const Pages = {
             <td class="hide-sm"><input data-remark="${i}" value="${esc(r.remarks || '')}" placeholder="Optional" style="min-height:34px;padding:.35rem .55rem"></td></tr>`).join('')}
         </tbody></table></div>
         <div class="sticky-bar"><span id="attCounts" class="grow"></span>
-            <label class="check"><input type="checkbox" id="notify" ${App.school.notify_absent ? 'checked' : ''}> Message parents of absent students</label>
+            <label class="check"><input type="checkbox" id="notify" ${date !== fmt.today() ? 'disabled' : App.school.notify_absent ? 'checked' : ''}> Message parents of absent students${date !== fmt.today() ? ' (today only)' : ''}</label>
             <button class="btn" id="saveAtt" data-busy="Saving…">${icon('check')} Save attendance</button></div></div>`;
         const paint = () => {
             $('#attCounts', view).innerHTML = STAT.map(([k]) => badge(k, `${fmt.cap(k)}: ${state.filter((r) => r.status === k).length}`)).join(' ');
@@ -3554,7 +3554,7 @@ const SmsQ = {
                     <label class="check"><input type="checkbox" name="unlimited" ${b.enabled && b.unlimited ? 'checked' : ''}> No limit (you pay Meta for every message)</label>
                     <h3 class="mt">WhatsApp fee you charge this school</h3>
                     <div class="form-row">${field('Fee per month (PKR)', inp('monthly_fee', d.monthly_fee, 'number', 'min="0" step="0.01"'))}${field('Rate per sent message (PKR)', inp('rate_per_message', d.rate_per_message, 'number', 'min="0" step="0.01"'))}</div>
-                    <small class="muted">Use one of them, or both added together. 0 = not charged. The bill is made after the month ends, with the fee set at that time; older bills do not change.</small>`,
+                    <small class="muted">Use one of them, or both added together. 0 = not charged. The bill is made after the month ends, with the fee set at that time; older bills do not change.</small>${b.enabled ? '' : `<div class="alert info mt">${icon('alert')}<div>Only new events from today on are sent. Old attendance, dues, payments and results do not message anyone.</div></div>`}`,
                 onSubmit: async (v, _f, close) => {
                     if (!v.unlimited && !(+v.monthly_limit >= 1)) { toast('Enter the monthly limit, or tick "No limit".', 'error'); return; }
                     await save({ enabled: true, monthly_limit: v.unlimited ? null : +v.monthly_limit, monthly_fee: +v.monthly_fee || 0, rate_per_message: +v.rate_per_message || 0 }); close();

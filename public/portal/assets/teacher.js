@@ -141,7 +141,7 @@ const TeacherPortal = {
                 <td class="hide-sm"><input data-remark="${i}" value="${esc(r.remarks || '')}" placeholder="Optional" style="min-height:34px;padding:.35rem .55rem"></td></tr>`).join('')}
             </tbody></table></div>
             <div class="sticky-bar"><span id="attCounts" class="grow"></span>
-                <label class="check"><input type="checkbox" id="notify" checked> SMS parents of absent students</label>
+                <label class="check"><input type="checkbox" id="notify" ${date === fmt.today() ? 'checked' : 'disabled'}> SMS parents of absent students${date === fmt.today() ? '' : ' (today only)'}</label>
                 <button class="btn" id="saveAtt" data-busy="Saving…">${icon('check')} Save attendance</button></div></div>`;
 
             const paint = () => {

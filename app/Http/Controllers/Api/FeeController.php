@@ -202,7 +202,8 @@ class FeeController extends Controller
             return $payment;
         });
 
-        if ($request->boolean('notify', (bool) Setting::get('sms_on_payment'))) {
+        // Old receipts entered later (paid_on before today) do not message the parent.
+        if ($payment->fresh()->paid_on->isToday() && $request->boolean('notify', (bool) Setting::get('sms_on_payment'))) {
             $invoice->load('student.guardian', 'student.schoolClass', 'student.section');
             [$text, $meta] = MessageTemplates::renderer('payment')(app(ParentNotifier::class)->studentVars($invoice->student) + [
                 'fee_amount' => number_format($payment->amount), 'balance' => number_format($invoice->balance),

@@ -45,10 +45,10 @@ class NoticeController extends CrudController
         return $data;
     }
 
-    /** Message the parents when a notice goes live (a future date is picked up by messages:daily). */
+    /** Message the parents when a notice goes live (a future date is picked up by messages:daily, an earlier one sends nothing). */
     protected function afterSave(Model $item, Request $request, bool $created): void
     {
-        if ($created || $item->wasChanged(['is_published', 'publish_date'])) {
+        if ($item->publish_date?->isToday() && ($created || $item->wasChanged(['is_published', 'publish_date']))) {
             ParentNotifier::later('notice', [$item->id], $request->user()->id);
         }
     }

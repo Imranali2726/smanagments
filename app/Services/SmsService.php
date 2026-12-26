@@ -7,6 +7,7 @@ use App\Models\Setting;
 use App\Models\SmsLog;
 use App\Models\WhatsappAccount;
 use App\Support\Tenant;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -117,6 +118,20 @@ class SmsService
         return $account?->isLive() ? $account : null;
     }
 
+    /**
+     * The day WhatsApp started for the current school (Y-m-d): switched on by the super admin, or own account
+     * connected. Automatic messages about older records are not sent. Null when messages do not go by WhatsApp.
+     */
+    public function whatsappSince(): ?string
+    {
+        if (! in_array('whatsapp', $this->channels(Setting::get('notification_channel', 'sms')), true)) {
+            return null;
+        }
+        $since = ($own = $this->ownWhatsapp()) ? $own->created_at : Tenant::school()?->wa_since;
+
+        return $since ? Carbon::parse($since)->toDateString() : null;
+    }
+
     /** The common number is set up and the super admin has switched it on for the current school. */
     public function commonWhatsapp(): bool
     {
@@ -175,6 +190,10 @@ class SmsService
     /** @return array{0: string, 1: ?string, 2: bool} status, response, may be tried again */
     protected function attempt(SmsLog $log): array
     {
+        // The queue stood still (e.g. cron was off): do not surprise parents with yesterday's news.
+        if ($log->event && $log->created_at->lt(now()->subDay())) {
+            return ['blocked', 'Not sent: this automatic message waited for more than a day.', false];
+        }
         if ($log->account === 'school') {
             // Never through another account: a disconnected school's message fails instead.
             $own = $this->ownWhatsapp();

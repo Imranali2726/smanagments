@@ -105,6 +105,12 @@ class PaymentSubmissionController extends Controller
             return $payment;
         });
 
+        // Submitted before WhatsApp was switched on: an old record, so no message.
+        $since = $sms->whatsappSince();
+        if ($since && $submission->created_at->toDateString() < $since) {
+            return response()->json(['message' => 'Payment approved and posted.', 'receipt' => $payment->fresh()]);
+        }
+
         $submission->load('student.guardian', 'student.schoolClass', 'student.section', 'invoice');
         [$text, $meta] = MessageTemplates::renderer('payment')(app(ParentNotifier::class)->studentVars($submission->student) + [
             'fee_amount' => number_format($payment->amount), 'balance' => number_format($submission->invoice->balance),
