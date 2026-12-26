@@ -25,6 +25,7 @@ class SchoolWhatsappController extends Controller
 
         return response()->json([
             'account' => (WhatsappAccount::current() ?? new WhatsappAccount(['is_active' => false, 'driver' => 'http']))->forView(),
+            'common' => \App\Services\WhatsappQuota::balance(\App\Support\Tenant::school()) + ['live' => \App\Services\PlatformServices::whatsappLive(), 'contact' => \App\Services\PlatformServices::contactLine()],
             'notification_channel' => Setting::get('notification_channel', 'sms'),
             'templates' => MessageTemplates::all(),
             'overdue_reminder_days' => Setting::get('overdue_reminder_days'),

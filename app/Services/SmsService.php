@@ -22,8 +22,11 @@ use Throwable;
  */
 class SmsService
 {
-    /** Messages not sent in the last send() call because the SMS limit was reached. */
+    /** Messages not sent in the last send() call: limit reached, or WhatsApp not switched on for the school. */
     public int $blocked = 0;
+
+    /** Why they were blocked (each reason once). */
+    public array $blockedReasons = [];
 
     /** Messages the gateway rejected in the last send() call. */
     public int $failed = 0;
@@ -33,8 +36,9 @@ class SmsService
 
     /**
      * Stores a message for every number and hands each one to a queue job (see process()).
-     * WhatsApp goes through the school's own account when it has connected one; that does not use
-     * the SMS quota. When the quota runs out the rest are stored as "blocked" and not sent.
+     * WhatsApp goes through the school's own account when it has connected one, without any limit here.
+     * Otherwise it uses the common number, if the super admin allows that (WhatsappQuota). SMS uses SmsQuota.
+     * What is not allowed or is over the limit is stored as "blocked" and not sent.
      *
      * @param  string|null  $event  absent | voucher | reminder | payment | result | notice
      * @param  string|null  $ref  the same ref is never sent twice to one number on one channel
@@ -50,10 +54,11 @@ class SmsService
         $school = Tenant::school();
         $own = $this->ownWhatsapp();
         $this->blocked = 0;
+        $this->blockedReasons = [];
         $this->failed = 0;
         $this->queued = 0;
         $reached = 0;
-        $quotaUsed = false;
+        $charged = [];
 
         foreach ($numbers as $number) {
             $got = false;
@@ -62,16 +67,25 @@ class SmsService
                     continue;
                 }
                 $viaSchool = $ch === 'whatsapp' && $own;
-                $credits = $viaSchool ? 0 : SmsQuota::credits($message, $ch);
+                $common = $ch === 'whatsapp' && ! $own && PlatformServices::whatsappLive();
+                $credits = $ch === 'sms' ? SmsQuota::credits($message) : ($common ? 1 : 0);
                 $row = ['to' => $number, 'channel' => $ch, 'message' => $message, 'sent_by' => $sentBy, 'event' => $event, 'ref' => $ref,
                     'account' => $viaSchool ? 'school' : 'platform'];
-                if ($credits && ! SmsQuota::take($school, $credits)) {
+                $refused = match (true) {
+                    $common => WhatsappQuota::take($school),
+                    $ch === 'sms' => SmsQuota::take($school, $credits) ? null : 'SMS limit reached.',
+                    default => null,
+                };
+                if ($credits) {
+                    $charged[$ch] = true;
+                }
+                if ($refused) {
                     $this->blocked++;
-                    SmsLog::create($row + ['status' => 'blocked', 'response' => 'SMS limit reached']);
+                    $this->blockedReasons[$refused] = $refused;
+                    SmsLog::create($row + ['status' => 'blocked', 'response' => $refused]);
 
                     continue;
                 }
-                $quotaUsed = $quotaUsed || $credits > 0;
 
                 $log = SmsLog::create($row + ['status' => 'queued', 'credits' => $credits, 'meta' => $meta]);
                 DeliverMessage::dispatch($log->id, $school?->id);
@@ -85,8 +99,11 @@ class SmsService
             $reached += $got ? 1 : 0;
         }
 
-        if ($numbers && ($quotaUsed || $this->blocked)) {
+        if (isset($charged['sms'])) {
             SmsQuota::notify($school);
+        }
+        if (isset($charged['whatsapp'])) {
+            WhatsappQuota::notify($school);
         }
 
         return $reached;
@@ -98,6 +115,12 @@ class SmsService
         $account = WhatsappAccount::current();
 
         return $account?->isLive() ? $account : null;
+    }
+
+    /** The common number is set up and the super admin has switched it on for the current school. */
+    public function commonWhatsapp(): bool
+    {
+        return PlatformServices::whatsappLive() && WhatsappQuota::enabled(Tenant::school());
     }
 
     /**
@@ -142,7 +165,9 @@ class SmsService
     {
         // Only messages the gateway accepted use the quota.
         if ($status !== 'sent') {
-            SmsQuota::refund(Tenant::school(), (int) $log->credits);
+            $log->channel === 'whatsapp'
+                ? WhatsappQuota::refund(Tenant::school(), $log)
+                : SmsQuota::refund(Tenant::school(), (int) $log->credits);
         }
         $log->update(['status' => $status, 'response' => $response, 'credits' => $status === 'sent' ? $log->credits : 0]);
     }
@@ -159,6 +184,11 @@ class SmsService
                 : ['failed', 'The WhatsApp account of the school was disconnected before this message was sent.', false];
         }
 
+        // Switched off by the super admin while the message was waiting.
+        if ($log->channel === 'whatsapp' && PlatformServices::whatsappLive() && ! WhatsappQuota::enabled(Tenant::school()?->refresh())) {
+            return ['blocked', WhatsappQuota::OFF, false];
+        }
+
         return [...$this->deliver($log->channel, $log->to, $log->message), false];
     }
 
@@ -169,7 +199,7 @@ class SmsService
     public function channels(string $channel): array
     {
         $sms = PlatformServices::smsLive();
-        $wa = $this->ownWhatsapp() || PlatformServices::whatsappLive();
+        $wa = $this->ownWhatsapp() || $this->commonWhatsapp();
         $want = $channel === 'both' ? ['sms', 'whatsapp'] : [$channel];
         $live = array_values(array_filter($want, fn ($c) => $c === 'sms' ? $sms : $wa));
         if ($live) {
@@ -241,7 +271,7 @@ class SmsService
         }
     }
 
-    /** The platform's WhatsApp (super admin > Services), for schools without their own account. */
+    /** The platform's WhatsApp (super admin > Services), for schools that may use the common number. */
     protected function sendWhatsApp(string $number, string $message): array
     {
         $w = PlatformServices::get('whatsapp');

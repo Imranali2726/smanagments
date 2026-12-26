@@ -16,6 +16,7 @@ class School extends Model
             'expires_at' => 'date:Y-m-d',
             'disabled_modules' => 'array',
             'student_limit' => 'integer',
+            'wa_common' => 'boolean',
         ];
     }
 

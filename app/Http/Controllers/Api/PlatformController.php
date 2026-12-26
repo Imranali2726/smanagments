@@ -205,6 +205,46 @@ class PlatformController extends Controller
         return response()->json(['message' => $msg, 'balance' => $b]);
     }
 
+    /** GET /platform/schools/{school}/whatsapp */
+    public function whatsapp(School $school): JsonResponse
+    {
+        $own = \App\Models\WhatsappAccount::withoutGlobalScopes()->where('school_id', $school->id)->first();
+
+        return response()->json([
+            'balance' => \App\Services\WhatsappQuota::balance($school),
+            'monthly_fee' => (float) $school->wa_fee,
+            'rate_per_message' => (float) $school->wa_rate,
+            'own_account' => (bool) $own?->isLive(),
+            'common_live' => \App\Services\PlatformServices::whatsappLive(),
+        ]);
+    }
+
+    /**
+     * PUT /platform/schools/{school}/whatsapp  { enabled, monthly_limit (null = no limit), monthly_fee?, rate_per_message?, reset_used? }
+     * The common WhatsApp number for this school. The school's own account is not affected.
+     */
+    public function updateWhatsapp(Request $request, School $school): JsonResponse
+    {
+        $data = $request->validate([
+            'enabled' => 'required|boolean',
+            'monthly_limit' => 'present|nullable|integer|min:1|max:10000000',
+            'monthly_fee' => 'sometimes|required|numeric|min:0|max:10000000',
+            'rate_per_message' => 'sometimes|required|numeric|min:0|max:10000',
+            'reset_used' => 'nullable|boolean',
+        ]);
+        $school->forceFill([
+            'wa_common' => $data['enabled'], 'wa_limit' => $data['monthly_limit'], 'wa_out_month' => null,
+            'wa_since' => $data['enabled'] ? ($school->wa_common && $school->wa_since ? $school->wa_since : today()->toDateString()) : null,
+            'wa_fee' => $data['monthly_fee'] ?? $school->wa_fee ?? 0, 'wa_rate' => $data['rate_per_message'] ?? $school->wa_rate ?? 0,
+        ] + (! empty($data['reset_used']) ? ['wa_used' => 0] : []))->save();
+
+        return response()->json([
+            'message' => ! $data['enabled'] ? "Common WhatsApp switched off for {$school->name}."
+                : "{$school->name} can use the common WhatsApp number: ".($data['monthly_limit'] ? "{$data['monthly_limit']} messages a month." : 'no limit.'),
+            'balance' => \App\Services\WhatsappQuota::balance($school->fresh()),
+        ]);
+    }
+
     public function modules(): JsonResponse
     {
         return response()->json(['data' => array_keys(Tenant::MODULES)]);

@@ -2569,7 +2569,7 @@ const Platform = {
         ${data.map((s, i) => `<tr><td><b>${esc(s.name)}</b>${s.type === 'academy' ? ' ' + badge('info', 'Academy') : ''}${s.group ? ` ${badge('info', s.group.name + (s.campus_name ? ' · ' + s.campus_name : ''))}` : ''}<br><small>${esc(s.city || '')}${s.admin ? ' · ' + esc(s.admin.email) : ''}</small></td>
             <td><a href="${esc(schoolUrl(s.subdomain))}" target="_blank">${esc(s.subdomain)}.${appDomain()}</a></td>
             <td>${fmt.cap(s.plan)}</td><td>${s.students_count}${s.student_limit ? ` / ${s.student_limit}` : ''}<br><small>${s.teachers_count} staff</small></td>
-            <td class="nowrap">${SmsQ.cell(s)}</td>
+            <td class="nowrap">${SmsQ.cell(s)}<br><small>WhatsApp: ${s.wa_common ? (s.wa_limit ? s.wa_limit + ' / month' : 'no limit') : 'off'}</small></td>
             <td class="nowrap">${s.expires_at ? fmt.date(s.expires_at) : '<small>No expiry</small>'}</td><td>${Platform.statusBadge(s)}</td>
             <td class="right nowrap"><a class="btn ghost sm" href="#/schools/${s.id}" title="Edit">${icon('edit')}</a>
                 <button class="btn ghost sm" data-pw="${i}" title="Reset admin password">${icon('user')}</button>
@@ -2616,7 +2616,7 @@ const Platform = {
                     ${field('Campus name (if part of a school group)', inp('campus_name', s.campus_name, 'text', 'placeholder="e.g. Gulberg Campus"'))}
                     ${field('Notes (only you see these)', `<textarea name="notes" rows="2">${esc(s.notes || '')}</textarea>`)}
                 </div></div>
-                ${id ? '<div class="card" id="smsCard">' + loadingHtml() + '</div>' : ''}
+                ${id ? '<div class="card" id="smsCard">' + loadingHtml() + '</div><div class="card" id="waCard">' + loadingHtml() + '</div>' : ''}
                 <div class="card"><div class="card-head"><h2>Modules</h2><span class="flex"><button type="button" class="btn ghost sm" id="allOn">All on</button></span></div><div class="card-body">
                     <p class="muted">Core features (students, staff, classes, attendance, fees, notices, messages, reports) are always on.</p>
                     <div class="grid-2" style="gap:.4rem">${Object.entries(MODULE_INFO).map(([k, [label]]) => `<label class="check"><input type="checkbox" data-mod="${k}" ${off.has(k) ? '' : 'checked'}> ${esc(label)}</label>`).join('')}</div>
@@ -2630,7 +2630,7 @@ const Platform = {
         f.subdomain.addEventListener('keydown', () => (f.subdomain.dataset.touched = 1));
         prev();
         $('#allOn', view).onclick = () => $$('[data-mod]', f).forEach((c) => (c.checked = true));
-        if (id) { Platform.bindAdminLogin(view, s); SmsQ.card($('#smsCard', view), s); }
+        if (id) { Platform.bindAdminLogin(view, s); SmsQ.card($('#smsCard', view), s); SmsQ.waCard($('#waCard', view), s); }
         const typeHint = () => {
             const ac = f.type.value === 'academy';
             $('#typeHint', view).textContent = ac
@@ -3493,7 +3493,7 @@ const SmsQ = {
         host.innerHTML = `<div class="card-head"><h2>SMS quota</h2>${b.unlimited ? badge('active', 'No limit') : badge(SmsQ.tone(b) === 'ok' ? 'active' : 'unpaid', b.remaining + ' left')}</div><div class="card-body">
             ${b.unlimited ? `<p>This school can send <b>unlimited</b> SMS. <b>${b.used}</b> used so far.</p>`
                 : `<p><b>${b.used}</b> of <b>${b.limit}</b> SMS used · <b>${b.remaining}</b> left</p>${SmsQ.bar(b)}`}
-            <small class="muted">${d.sent_this_month} message(s) sent this month. 1 SMS = 160 characters (70 in Urdu); a WhatsApp message = 1. When the SMS finish, nothing more is sent and the school admin gets a message.</small>
+            <small class="muted">${d.sent_this_month} message(s) sent this month. 1 SMS = 160 characters (70 in Urdu). WhatsApp is counted apart. When the SMS finish, nothing more is sent and the school admin gets a message.</small>
             <div class="flex mt" style="flex-wrap:wrap;gap:.4rem">
                 <button type="button" class="btn sm" data-q="add">${icon('plus')} Add SMS</button>
                 <button type="button" class="btn secondary sm" data-q="set">Set limit</button>
@@ -3523,6 +3523,45 @@ const SmsQ = {
             $$('[data-n]').forEach((x) => (x.onclick = () => { const a = $('.modal [name=amount]'); if (a) a.value = x.dataset.n; }));
         }));
     },
+    /** Super admin: common WhatsApp number for this school (on / off, monthly limit). */
+    async waCard(host, s) {
+        if (!host) return;
+        let d;
+        try { d = await API.get(`/platform/schools/${s.id}/whatsapp`); } catch (e) { host.innerHTML = `<div class="card-body"><div class="alert warn">${icon('alert')}<div>${esc(e.message)}</div></div></div>`; return; }
+        const b = d.balance;
+        const save = async (body) => { toast((await API.put(`/platform/schools/${s.id}/whatsapp`, body)).message); SmsQ.waCard(host, s); };
+        host.innerHTML = `<div class="card-head"><h2>WhatsApp (common number)</h2>${b.enabled ? badge('active', 'On') : badge('rejected', 'Off')}</div><div class="card-body">
+            ${d.own_account ? `<div class="alert info mb">${icon('alert')}<div>This school uses <b>its own WhatsApp account</b> and pays its provider itself. The settings below only matter if it disconnects.</div></div>` : ''}
+            ${d.common_live ? '' : `<div class="alert warn mb">${icon('alert')}<div>The common number is not set up yet (Services).</div></div>`}
+            <p>${!b.enabled ? 'This school <b>cannot</b> send through the common number.' : b.unlimited ? `<b>No limit</b> · <b>${b.used}</b> sent this month` : `<b>${b.used}</b> of <b>${b.limit}</b> used this month · <b>${b.remaining}</b> left`}</p>${b.enabled && !b.unlimited ? SmsQ.bar(b) : ''}
+            <p>WhatsApp fee: <b>${d.monthly_fee || d.rate_per_message ? [d.monthly_fee ? `PKR ${d.monthly_fee} a month` : '', d.rate_per_message ? `PKR ${d.rate_per_message} per message` : ''].filter(Boolean).join(' + ') : 'not set'}</b> · <a href="#/whatsapp-usage">Messages & fees of all schools</a></p>
+            <small class="muted">Meta charges you for messages sent through the common number. The count starts again on the 1st of every month. At the limit, sending stops and the school admin gets a message.</small>
+            <div class="flex mt" style="flex-wrap:wrap;gap:.4rem">
+                <button type="button" class="btn sm" data-w="edit">${b.enabled ? 'Change limit or fee' : 'Switch on'}</button>
+                ${b.enabled ? '<button type="button" class="btn secondary sm" data-w="off">Switch off</button><button type="button" class="btn ghost sm" data-w="reset">Reset used to 0</button>' : ''}
+            </div></div>`;
+        $$('[data-w]', host).forEach((btn) => (btn.onclick = async () => {
+            const a = btn.dataset.w;
+            if (a !== 'edit') {
+                const q = a === 'off' ? `Switch off WhatsApp through the common number for ${s.name}? Messages that are waiting are not sent either.` : `Reset this month's WhatsApp count of ${s.name} to 0?`;
+                if (!(await confirmBox(q, { okText: 'Yes, continue' }))) return;
+                try { await save({ enabled: a !== 'off', monthly_limit: b.limit, reset_used: a === 'reset' }); } catch (e) { toast(e.message, 'error'); }
+                return;
+            }
+            formModal({
+                title: `WhatsApp · ${s.name}`, submitText: b.enabled ? 'Save' : 'Switch on',
+                fields: `${field('Message limit per month *', inp('monthly_limit', b.limit ?? (b.enabled ? '' : 1000), 'number', 'min="1"'))}
+                    <label class="check"><input type="checkbox" name="unlimited" ${b.enabled && b.unlimited ? 'checked' : ''}> No limit (you pay Meta for every message)</label>
+                    <h3 class="mt">WhatsApp fee you charge this school</h3>
+                    <div class="form-row">${field('Fee per month (PKR)', inp('monthly_fee', d.monthly_fee, 'number', 'min="0" step="0.01"'))}${field('Rate per sent message (PKR)', inp('rate_per_message', d.rate_per_message, 'number', 'min="0" step="0.01"'))}</div>
+                    <small class="muted">Use one of them, or both added together. 0 = not charged. The bill is made after the month ends, with the fee set at that time; older bills do not change.</small>`,
+                onSubmit: async (v, _f, close) => {
+                    if (!v.unlimited && !(+v.monthly_limit >= 1)) { toast('Enter the monthly limit, or tick "No limit".', 'error'); return; }
+                    await save({ enabled: true, monthly_limit: v.unlimited ? null : +v.monthly_limit, monthly_fee: +v.monthly_fee || 0, rate_per_message: +v.rate_per_message || 0 }); close();
+                },
+            });
+        }));
+    },
     /** School side: balance banner (SMS page always, dashboard only when low / out). */
     async banner(view, always) {
         let b;
@@ -3530,7 +3569,7 @@ const SmsQ = {
         const tone = SmsQ.tone(b);
         if (!always && tone === 'ok') return;
         let text = b.unlimited ? `SMS: <b>no limit</b> · ${b.used} used`
-            : b.remaining === 0 ? `<b>Your SMS limit is used up</b> (${b.used} of ${b.limit}). ${b.own_whatsapp ? 'SMS are paused; WhatsApp messages through your own account are still sent.' : 'No SMS / WhatsApp messages are being sent: attendance alerts and fee reminders are paused.'} Contact AAS School Manager to add more SMS.`
+            : b.remaining === 0 ? `<b>Your SMS limit is used up</b> (${b.used} of ${b.limit}). ${b.gateway?.whatsapp ? 'SMS are paused; WhatsApp messages are still sent.' : 'No SMS are being sent: attendance alerts and fee reminders are paused.'} Contact AAS School Manager to add more SMS.`
             : tone === 'warn' ? `<b>SMS balance is low:</b> only <b>${b.remaining}</b> of ${b.limit} left. Contact AAS School Manager to add more SMS.`
             : `SMS balance: <b>${b.remaining}</b> of ${b.limit} left`;
         const contact = esc(b.contact || 'Contact AAS School Manager');
@@ -3547,6 +3586,46 @@ const SmsQ = {
     const home = Router.routes.find((r) => r.pattern === '/');
     if (home) { const base = home.render; home.render = async (view, p, q) => { await base(view, p, q); if (!App.tenant?.disabled_modules?.includes('sms')) await SmsQ.banner(view, false); }; }
 }
+
+/* ===========================================================
+   Super admin: WhatsApp messages and WhatsApp fees of every school
+   =========================================================== */
+const WaUsage = {
+    async page(view, _p, q) {
+        const d = await API.get('/platform/whatsapp', { month: q?.month });
+        const t = d.totals, n = (v) => Number(v || 0).toLocaleString('en-US');
+        const stat = (label, value, hint) => `<div class="card stat"><div><div class="label">${label}</div><div class="value">${value}</div><div class="hint">${hint}</div></div></div>`;
+        const fee = (r) => [r.fee ? `${fmt.money(r.fee)} / month` : '', r.rate ? `PKR ${r.rate} / message` : ''].filter(Boolean).join(' + ') || 'Not set';
+        const billCell = (r, i) => r.bill
+            ? `<b>${fmt.money(r.bill.amount)}</b> ${r.bill.paid_at ? badge('paid', 'Paid') : badge('unpaid', 'Not paid')}<br><small>${r.bill.paid_at ? fmt.date(r.bill.paid_at) : ''}${r.bill.note ? ' ' + esc(r.bill.note) : ''}</small> <button class="btn ghost sm" data-bill="${i}">${r.bill.paid_at ? 'Change' : 'Mark paid'}</button>`
+            : d.running && r.so_far ? `${fmt.money(r.so_far)}<br><small>so far, billed after the month ends</small>` : '<small>—</small>';
+        view.innerHTML = `<div class="card mb"><div class="card-body"><label class="field" style="max-width:220px"><span>Month</span><input type="month" id="waMonth" value="${esc(d.month)}"></label></div></div>
+        <div class="stats mb">
+            ${stat('Sent through the common number', n(t.sent), fmt.month(d.month))}
+            ${d.running ? stat('Fees so far', fmt.money(t.so_far), 'billed after the month ends') : stat('Billed', fmt.money(t.billed), `${fmt.money(t.paid)} paid`)}
+            ${stat('Total due', fmt.money(t.total_due), 'all unpaid bills')}
+        </div>
+        <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>School</th><th>Common number</th><th>Sent / limit</th><th>Not sent</th><th>Fee</th><th>${d.running ? 'This month' : 'Bill'}</th><th>Total due</th></tr></thead><tbody>
+        ${d.data.map((r, i) => `<tr><td><a href="#/schools/${r.school.id}"><b>${esc(r.school.name)}</b></a></td>
+            <td>${r.enabled ? badge('active', 'On') : badge('rejected', 'Off')}${r.own_account ? '<br><small>Uses its own account</small>' : ''}</td>
+            <td class="nowrap"><b>${n(r.messages.sent)}</b>${r.enabled && d.running ? ` / ${r.limit == null ? 'no limit' : n(r.limit)}` : ''}${r.messages.own_sent ? `<br><small>${n(r.messages.own_sent)} through own account, not charged</small>` : ''}</td>
+            <td><small>${[[r.messages.waiting, 'waiting'], [r.messages.failed, 'failed'], [r.messages.blocked, 'blocked']].filter((x) => x[0]).map(([v, l]) => `${n(v)} ${l}`).join('<br>') || '—'}</small></td>
+            <td><small>${fee(r)}</small></td><td>${billCell(r, i)}</td><td>${r.total_due ? `<b>${fmt.money(r.total_due)}</b>` : '<small>—</small>'}</td></tr>`).join('')}
+        </tbody></table></div></div>
+        <p class="mt-s"><small class="muted">Open a school to switch it on or off and to set its limit and fee.</small></p>`;
+        $('#waMonth', view).onchange = (e) => { if (e.target.value) go('/whatsapp-usage', { month: e.target.value }); };
+        $$('[data-bill]', view).forEach((b) => (b.onclick = () => {
+            const r = d.data[+b.dataset.bill];
+            formModal({
+                title: `WhatsApp bill · ${r.school.name} · ${fmt.month(d.month)}`, submitText: 'Save',
+                fields: `<p>${n(r.bill.sent)} messages sent.</p>${field('Amount (PKR)', inp('amount', r.bill.amount, 'number', 'min="0" step="0.01" required'))}
+                    ${field('Note (e.g. cash, bank, receipt no.)', inp('note', r.bill.note || ''))}
+                    <label class="check"><input type="checkbox" name="paid" checked> Paid</label>`,
+                onSubmit: async (v, _f, close) => { toast((await API.put('/platform/whatsapp/bills/' + r.bill.id, { paid: !!v.paid, amount: v.amount === '' ? null : +v.amount, note: v.note || null })).message); close(); WaUsage.page(view, _p, { month: d.month }); },
+            });
+        }));
+    },
+};
 
 /* ===========================================================
    Super admin: Services & integrations (SMS gateway, WhatsApp, email, support contact)
@@ -3664,8 +3743,9 @@ const Services = {
         base();
         if (was) return;
         const i = NAV.findIndex((n) => n[0] === 'section' && n[1] === 'Website');
-        const entry = [['section', 'Platform'], ['/services', 'Services & integrations', 'settings']];
+        const entry = [['section', 'Platform'], ['/whatsapp-usage', 'WhatsApp usage & fees', 'chat'], ['/services', 'Services & integrations', 'settings']];
         if (i >= 0) NAV.splice(i, 0, ...entry); else NAV.push(...entry);
+        Router.add('/whatsapp-usage', 'WhatsApp usage & fees', WaUsage.page);
         Router.add('/services', 'Services & integrations', Services.page);
     };
 }

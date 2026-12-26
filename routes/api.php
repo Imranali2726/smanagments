@@ -108,6 +108,11 @@ Route::middleware(['auth:sanctum', 'tenant.user', 'superadmin'])->prefix('platfo
     Route::put('/schools/{school}/admin-login', [PlatformController::class, 'updateAdminLogin']);
     Route::get('/schools/{school}/sms', [PlatformController::class, 'smsHistory']);
     Route::post('/schools/{school}/sms', [PlatformController::class, 'smsCredit']);
+    Route::get('/schools/{school}/whatsapp', [PlatformController::class, 'whatsapp']);
+    Route::put('/schools/{school}/whatsapp', [PlatformController::class, 'updateWhatsapp']);
+    Route::get('/schools/{school}/whatsapp/bills', [\App\Http\Controllers\Api\WhatsappUsageController::class, 'bills']);
+    Route::get('/whatsapp', [\App\Http\Controllers\Api\WhatsappUsageController::class, 'index']);
+    Route::put('/whatsapp/bills/{bill}', [\App\Http\Controllers\Api\WhatsappUsageController::class, 'update']);
 
     // Main landing page content (aasschoolmanager.com)
     Route::get('/landing', [LandingController::class, 'show']);

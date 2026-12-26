@@ -10,6 +10,15 @@ const Whatsapp = {
         http: { label: 'Other provider (API URL)' },
     },
 
+    /** How this school's WhatsApp messages go out when it has no account of its own. */
+    common(c, own) {
+        if (own || !c || !c.live) return '';
+        const text = !c.enabled ? `<b>WhatsApp is not switched on for your school.</b> Connect your own account below (you pay your provider directly), or ask for the AAS common number: ${esc(c.contact)}.`
+            : c.unlimited ? `Your WhatsApp messages go from the <b>AAS common number</b>. ${c.used} sent this month. To use your own number, connect it below.`
+            : `Your WhatsApp messages go from the <b>AAS common number</b>: <b>${c.remaining}</b> of ${c.limit} left this month. ${c.remaining ? '' : 'Nothing more is sent until next month. '}To raise the limit: ${esc(c.contact)}. To use your own number, connect it below.`;
+        return `<div class="alert ${!c.enabled || c.remaining === 0 ? 'warn' : 'info'} mb">${icon('chat')}<div>${text}</div></div>`;
+    },
+
     async page(view) {
         const d = await API.get('/sms/whatsapp');
         const a = d.account, o = a.options;
@@ -21,6 +30,7 @@ const Whatsapp = {
         view.innerHTML = `<style>#waAcc .card-body, #waAcc .card-body > [data-for]:not(details), #waTpl [data-tpl] { display: grid; gap: .8rem; } #waAcc .form-row { align-items: start; } #waAcc .hidden, #waTpl .hidden { display: none !important; }</style>
         ${d.queue.background ? '' : `<div class="alert warn mb">${icon('alert')}<div>Background sending is off on this server, so pages wait while messages are sent. Large batches can be slow.</div></div>`}
         ${d.queue.late ? `<div class="alert warn mb">${icon('alert')}<div><b>${d.queue.late} message(s)</b> have been waiting for more than 15 minutes. Contact AAS School Manager: the background sender may not be running.</div></div>` : ''}
+        ${this.common(d.common, a.live)}
         <form class="card form" id="waAcc" novalidate><div class="card-head"><h2>Your WhatsApp account</h2>${Services.dot(a.live, 'Connected', 'Not connected')}</div><div class="card-body">
             <p class="muted">Messages to parents go from this account, not from AAS School Manager, and do not use your SMS balance.</p>
             ${f('Provider', `<select id="waPreset">${pick(Object.entries(this.PRESETS).map(([k, p]) => [k, p.label]), preset)}</select>`)}

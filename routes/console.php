@@ -50,6 +50,13 @@ Artisan::command('messages:daily', function () use ($eachSchool) {
 })->purpose('Send notices dated today and overdue fee reminders for every school');
 Schedule::command('messages:daily')->dailyAt('10:00');
 
+// WhatsApp fees of last month (common number). Daily, so a missed run is made up; an existing bill is never changed.
+Artisan::command('whatsapp:bills', function () {
+    $month = now()->startOfMonth()->subMonth()->format('Y-m');
+    $this->info(\App\Services\WhatsappBilling::close($month)." WhatsApp bill(s) made for {$month}.");
+})->purpose('Write the WhatsApp bills of the month that ended');
+Schedule::command('whatsapp:bills')->dailyAt('02:00');
+
 // Shared hosting has no permanent worker: every minute, send what is waiting in the queue and stop.
 Schedule::command('queue:work --stop-when-empty --max-time=50 --sleep=1')->everyMinute()->withoutOverlapping(10)
     ->when(fn () => ! in_array(config('queue.default'), ['sync', 'null'], true));

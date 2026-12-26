@@ -235,13 +235,124 @@ class SchoolWhatsappTest extends TestCase
     public function test_platform_messages_that_fail_give_their_credit_back(): void
     {
         PlatformServices::save('whatsapp', ['driver' => 'cloud', 'token' => 'platform', 'phone_number_id' => '1']);
-        $this->a->forceFill(['sms_limit' => 5])->save();
+        $this->a->forceFill(['wa_common' => true, 'wa_limit' => 5])->save();
         Http::fakeSequence()->push(['messages' => []])->push(['error' => ['message' => 'no']], 400);
         foreach (['One', 'Two'] as $m) {
             $this->postJson('/api/sms/send', ['audience' => 'custom', 'numbers' => ['03001234567'], 'message' => $m, 'channel' => 'whatsapp'])->assertOk();
         }
         $this->assertSame(['sent', 'failed'], SmsLog::withoutGlobalScopes()->orderBy('id')->pluck('status')->all());
-        $this->assertSame(1, (int) $this->a->fresh()->sms_used);
+        $this->assertSame([1, 0], [(int) $this->a->fresh()->wa_used, (int) $this->a->fresh()->sms_used]);
+    }
+
+    /* ---------- common number: super admin control ---------- */
+
+    public function test_common_number_is_off_until_the_super_admin_allows_the_school(): void
+    {
+        $this->commonNumber();
+        $student = $this->student($this->a, 'Ali', '03001234567');
+        Tenant::run($this->a, fn () => Setting::put('notification_channel', 'whatsapp'));
+
+        $this->sendWhatsapp()->assertStatus(422);
+        $this->postJson('/api/attendance', $this->absent($student))->assertOk()->assertJsonPath('sms_sent', 0);
+        Http::assertNothingSent();
+        $this->assertSame(['blocked'], SmsLog::withoutGlobalScopes()->pluck('status')->all());
+
+        $this->allow($this->a, 100);
+        $this->login($this->a);
+        $this->sendWhatsapp()->assertOk()->assertJsonPath('sent', 1);
+        $this->login($this->b);
+        $this->sendWhatsapp()->assertStatus(422);   // allowing A does not allow B
+        Http::assertSentCount(1);
+        Http::assertSent(fn (Request $r) => $r->hasHeader('Authorization', 'Bearer platform'));
+
+        $this->allow($this->a, 100, false);
+        $this->login($this->a);
+        $this->sendWhatsapp()->assertStatus(422);
+        Http::assertSentCount(1);
+    }
+
+    public function test_monthly_limit_stops_messages_tells_the_admin_once_and_starts_again_next_month(): void
+    {
+        $this->travelTo('2027-01-31 10:00:00');
+        User::create(['name' => 'Super', 'email' => 'super@example.test', 'password' => 'not-a-real-password', 'role' => User::SUPER_ADMIN, 'is_active' => true]);
+        $this->commonNumber();
+        $this->allow($this->a, 2);
+        $this->login($this->a);
+        $this->sendWhatsapp(['03001111111', '03002222222', '03003333333'])->assertOk()->assertJsonPath('sent', 2)->assertJsonPath('blocked', 1);
+        $this->sendWhatsapp()->assertStatus(422);
+        Http::assertSentCount(2);
+        $this->assertSame(1, \App\Models\Message::withoutGlobalScopes()->where('subject', 'WhatsApp limit reached')->count());
+        $this->assertSame(0, (int) $this->b->fresh()->wa_used);
+
+        $this->travelTo('2027-02-01 10:00:00');
+        $this->sendWhatsapp()->assertOk()->assertJsonPath('sent', 1);
+        $this->assertSame([1, '2027-02'], [(int) $this->a->fresh()->wa_used, $this->a->fresh()->wa_month]);
+    }
+
+    public function test_own_account_works_without_permission_and_does_not_use_the_common_limit(): void
+    {
+        $this->commonNumber();
+        $this->connect($this->a, 'secret-A');
+        $this->sendWhatsapp()->assertOk()->assertJsonPath('sent', 1);
+        Http::assertSent(fn (Request $r) => $r['token'] === 'secret-A');
+        $this->assertSame(0, (int) $this->a->fresh()->wa_used);
+    }
+
+    public function test_switching_off_also_stops_messages_already_waiting(): void
+    {
+        $this->commonNumber();
+        $this->allow($this->a, 5);
+        Queue::fake();
+        Tenant::set($this->a->fresh());
+        app(SmsService::class)->send('03001234567', 'Hello', null, 'whatsapp');
+        $this->assertSame(1, (int) $this->a->fresh()->wa_used);
+        $this->allow($this->a, 5, false);
+        $log = SmsLog::withoutGlobalScopes()->first();
+        (new DeliverMessage($log->id, $this->a->id))->handle(app(SmsService::class));
+        Http::assertNothingSent();
+        $this->assertSame(['blocked', 0], [$log->fresh()->status, (int) $this->a->fresh()->wa_used]);
+    }
+
+    public function test_fee_is_billed_after_the_month_and_can_be_marked_paid(): void
+    {
+        $this->travelTo('2027-01-10 10:00:00');
+        $this->commonNumber();
+        foreach ([$this->a, $this->b] as $s) {
+            $s->forceFill(['created_at' => '2026-11-01'])->save();
+        }
+        $this->allow($this->a, 10, true, ['monthly_fee' => 500, 'rate_per_message' => 2.5]);
+        $this->login($this->a);
+        $this->sendWhatsapp(['03001111111', '03002222222'])->assertOk();
+        $this->connect($this->b, 'secret-B');
+        $this->login($this->b);
+        $this->sendWhatsapp()->assertOk();
+        $this->getJson('/api/platform/whatsapp')->assertForbidden();
+
+        $this->asSuper();
+        $r = collect($this->getJson('/api/platform/whatsapp')->assertOk()->json('data'))->keyBy('school.id');
+        $this->assertEquals([2, 505, null], [$r[$this->a->id]['messages']['sent'], $r[$this->a->id]['so_far'], $r[$this->a->id]['bill']]);
+        $this->assertEquals([0, 1, 0, true], [$r[$this->b->id]['messages']['sent'], $r[$this->b->id]['messages']['own_sent'], $r[$this->b->id]['so_far'], $r[$this->b->id]['own_account']]);
+
+        Artisan::call('whatsapp:bills');   // December: not switched on yet, so nothing is owed
+        $this->travelTo('2027-02-01 02:00:00');
+        Artisan::call('whatsapp:bills');
+        $this->allow($this->a, 10, true, ['monthly_fee' => 900, 'rate_per_message' => 0]);
+        Artisan::call('whatsapp:bills');   // again, after a fee change
+        $bills = \App\Models\WhatsappBill::where('amount', '>', 0)->get();
+        $this->assertSame([[$this->a->id, '2027-01', 2, 505.0]], $bills->map(fn ($b) => [$b->school_id, $b->month, $b->sent, $b->amount])->all());
+
+        $this->getJson('/api/platform/whatsapp?month=2027-01')->assertJsonPath('totals.total_due', 505);
+        $this->putJson("/api/platform/whatsapp/bills/{$bills[0]->id}", ['paid' => true, 'note' => 'cash'])->assertOk();
+        $this->getJson('/api/platform/whatsapp?month=2027-01')->assertJsonPath('totals.total_due', 0)->assertJsonPath('totals.paid', 505);
+        $this->login($this->a);
+        $this->putJson("/api/platform/whatsapp/bills/{$bills[0]->id}", ['paid' => false])->assertForbidden();
+    }
+
+    public function test_only_the_super_admin_can_change_the_common_number_settings(): void
+    {
+        $this->putJson("/api/platform/schools/{$this->a->id}/whatsapp", ['enabled' => true, 'monthly_limit' => null])->assertForbidden();
+        $this->putJson("/api/platform/schools/{$this->a->id}", ['name' => 'A', 'subdomain' => 'school-a', 'wa_common' => true])->assertForbidden();
+        $this->assertFalse($this->a->fresh()->wa_common);
     }
 
     /* ---------- templates and triggers ---------- */
@@ -363,6 +474,32 @@ class SchoolWhatsappTest extends TestCase
             'name' => ucfirst($role), 'password' => 'not-a-real-password', 'role' => $role, 'is_active' => true, 'school_id' => $school->id,
         ]);
         $this->withToken($user->createToken('test')->plainTextToken);
+    }
+
+    private function commonNumber(): void
+    {
+        PlatformServices::save('whatsapp', ['driver' => 'cloud', 'token' => 'platform', 'phone_number_id' => '1']);
+        PlatformServices::flush();
+        Http::fake(['*' => Http::response(['messages' => [['id' => 'x']], 'sent' => 'true'])]);
+    }
+
+    private function allow(School $school, ?int $limit, bool $on = true, array $fee = []): void
+    {
+        $this->asSuper();
+        $this->putJson("/api/platform/schools/{$school->id}/whatsapp", ['enabled' => $on, 'monthly_limit' => $limit] + $fee)->assertOk()->assertJsonPath('balance.enabled', $on);
+    }
+
+    private function asSuper(): void
+    {
+        Tenant::set(null);
+        $this->app['auth']->forgetGuards();
+        $super = User::withoutGlobalScopes()->firstOrCreate(['role' => User::SUPER_ADMIN], ['name' => 'Super', 'email' => 'super@example.test', 'password' => 'not-a-real-password', 'is_active' => true]);
+        $this->withToken($super->createToken('test')->plainTextToken);
+    }
+
+    private function sendWhatsapp(array $numbers = ['03001234567'])
+    {
+        return $this->postJson('/api/sms/send', ['audience' => 'custom', 'numbers' => $numbers, 'message' => 'Hi', 'channel' => 'whatsapp']);
     }
 
     private function account(array $over = []): array

@@ -10,7 +10,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Per-school SMS quota set by the super admin.
  *  - sms_limit NULL  => no limit
- *  - one SMS part (160 chars, or 70 for Urdu) or one WhatsApp message = 1 credit
+ *  - one SMS part (160 chars, or 70 for Urdu) = 1 credit
+ *  - WhatsApp is counted apart, see WhatsappQuota
  *  - when the balance runs out nothing more is sent and the school admins get a message
  */
 class SmsQuota
@@ -18,12 +19,9 @@ class SmsQuota
     /** Warn when this share of the quota is left. */
     public const LOW_SHARE = 0.1;
 
-    /** Credits needed for one message on one channel. */
-    public static function credits(string $message, string $channel = 'sms'): int
+    /** Credits needed for one SMS. */
+    public static function credits(string $message): int
     {
-        if ($channel === 'whatsapp') {
-            return 1;
-        }
         $len = mb_strlen($message);
         $unicode = (bool) preg_match('/[^\x00-\x7F]/', $message);
         [$single, $multi] = $unicode ? [70, 67] : [160, 153];
@@ -82,13 +80,13 @@ class SmsQuota
         if ($left === 0 && ! $school->sms_out_notified_at) {
             $school->forceFill(['sms_out_notified_at' => now()])->save();
             self::message($school, 'SMS limit reached',
-                "Your SMS limit of {$school->sms_limit} messages is used up, so no more SMS / WhatsApp messages will be sent "
+                "Your SMS limit of {$school->sms_limit} messages is used up, so no more SMS will be sent "
                 .'(attendance alerts, fee reminders and messages to parents are paused). '
                 .'To add more SMS, '.lcfirst(PlatformServices::contactLine()).'.', true);
         } elseif ($left > 0 && $left <= max(1, (int) floor($school->sms_limit * self::LOW_SHARE)) && ! $school->sms_low_notified_at) {
             $school->forceFill(['sms_low_notified_at' => now()])->save();
             self::message($school, 'SMS balance is low',
-                "Only {$left} of your {$school->sms_limit} SMS are left. When they finish, no more SMS / WhatsApp messages will be sent. "
+                "Only {$left} of your {$school->sms_limit} SMS are left. When they finish, no more SMS will be sent. "
                 .'To add more SMS, '.lcfirst(PlatformServices::contactLine()).'.');
         }
     }
@@ -112,7 +110,7 @@ class SmsQuota
     }
 
     /** In-app message to every admin of the school, from the platform. */
-    protected static function message(School $school, string $subject, string $body, bool $alertPlatform = false): void
+    public static function message(School $school, string $subject, string $body, bool $alertPlatform = false): void
     {
         // email too, when the super admin has set up SMTP
         $emails = User::withoutGlobalScopes()->where('school_id', $school->id)->where('role', 'admin')->where('is_active', true)->pluck('email')->all();
