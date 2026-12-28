@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Support\SelfProfile;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Crypt;
@@ -150,14 +151,34 @@ class AuthController extends Controller
         return response()->json(['message' => 'Logged out from all devices.']);
     }
 
+    /** GET /profile: the user's complete profile; each field says whether the user may change it. */
+    public function profile(Request $request): JsonResponse
+    {
+        return response()->json(['data' => (new SelfProfile($request->user()))->toArray()]);
+    }
+
+    /** PUT /profile: change own details. Fields that only the school office may change are refused (422). */
+    public function updateDetails(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        (new SelfProfile($user))->update($request->all());
+
+        return response()->json(['message' => 'Profile updated.', 'data' => (new SelfProfile($user))->toArray()]);
+    }
+
+    /** POST /profile: login name, phone and photo (web portal; the mobile app uses it for the photo). */
     public function updateProfile(Request $request): JsonResponse
     {
         $user = $request->user();
         $data = $request->validate([
             'name' => 'sometimes|required|string|max:255',
             'phone' => 'nullable|string|max:30',
-            'avatar' => 'nullable|image|max:2048',
+            'avatar' => 'nullable|image|max:5120',
         ]);
+
+        if (isset($data['name']) && $data['name'] !== trim((string) $user->name) && ! SelfProfile::canRename($user)) {
+            throw ValidationException::withMessages(['name' => 'Full name can only be changed by the school office.']);
+        }
 
         if ($request->hasFile('avatar')) {
             if ($user->avatar) {

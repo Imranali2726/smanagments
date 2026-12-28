@@ -744,7 +744,7 @@ const Pages = {
                 <div class="flex mb"><div class="avatar lg">${u.avatar ? `<img src="${esc(storageUrl(u.avatar))}" alt="">` : esc(initials(u.name))}</div>
                 <div><h2>${esc(u.name)}</h2><small>${esc(u.email)} · ${esc(fmt.cap(u.role))}</small></div></div>
                 <form class="form" id="profileForm">
-                    <label class="field"><span>Name</span><input name="name" value="${esc(u.name)}" required></label>
+                    <label class="field"><span>Name</span><input name="name" value="${esc(u.name)}" required ${['admin', 'principal'].includes(u.role) ? '' : 'readonly title="Only the school office can change the name"'}></label>
                     <label class="field"><span>Phone</span><input name="phone" value="${esc(u.phone || '')}"></label>
                     <label class="field"><span>Profile photo</span><input name="avatar" type="file" accept="image/*"></label>
                     <div><button class="btn" type="submit" data-busy="Saving…">Save profile</button></div>
